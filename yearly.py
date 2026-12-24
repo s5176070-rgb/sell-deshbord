@@ -1,11 +1,13 @@
 """A slower question beside the score: a 20% fall within a year, given the P/E.
 
 MSS asks about the next 20 sessions, and at that horizon a stretched market
-barely moves the odds (measured 2026-11-01 from 1927: a 5% fall followed 21% of
+barely moves the odds (measured 2026-12-24 from 1927: a 5% fall followed 21% of
 days with the trailing P/E above 90% of its history, 17% of the rest). Over a
-year it does: a 20% fall followed 28% of those days against 13% of the rest,
-and the gap held from 1950 (20% vs 8%) and from 1980 (20% vs 6%). Shiller's
-CAPE was tried in its place and separated less (21% vs 16% from 1927).
+year it does: a 20% fall followed 23% of those days against 15% of the rest,
+and the gap held from 1950 (18% vs 9%) and from 1980 (18% vs 8%). The first
+version said 28% against 13%, because its P/E knew each month's earnings up to
+five months early (see valuation.py). Shiller's CAPE, tried on that version,
+separated less.
 
 This is context, shown beside the score and never inside it, like the
 premarket gap. It does not say when: from 1991 to 1999 the P/E sat in its top

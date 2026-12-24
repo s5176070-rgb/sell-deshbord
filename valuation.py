@@ -14,10 +14,13 @@ two series agree to within 0.04% on every month from 1871 to 2019. From 2020
 they differ by up to 9% because the stored multpl copy carried preliminary
 earnings that Shiller has since replaced with reported ones.
 
-The series keeps multpl's shape: one row per month with both price (monthly
-average close) and earnings, plus one current estimate after the last
-earnings month - the latest price over the latest trailing earnings, which is
-how multpl computed its own top row.
+Each row holds only what was known on its date: the average price of the month
+that had just ended, over the newest quarter whose reports were already in (see
+KNOWN_AFTER). Shiller's own table puts a month's average price and that month's
+earnings on the first of the same month, so read as it stands it knows up to
+four weeks of prices and up to five months of earnings ahead of time; this file
+did read it that way until 2026-12-24. The last row can be the current estimate:
+the latest close over the latest trailing earnings.
 
     python valuation.py            # build or refresh valuation.csv
     python valuation.py --check    # print the tail, download nothing
@@ -44,14 +47,19 @@ LINK = re.compile(r'href="((?:https:)?//img1\.wsimg\.com/[^"]*/ie_data\.xls[^"]*
 # month trails today by about three to five months (2026-11-28: September).
 # Older than this means the workbook stopped updating, not a normal lag.
 MAX_EARNINGS_AGE_DAYS = 183
+# Months from a quarter's last month until its earnings may be used. Large filers
+# owe a 10-Q within 40 days of the quarter and a 10-K within 60 days of the year,
+# and S&P adds five hundred of them up over the weeks after that. Seen live: on
+# 2026-11-28 the newest quarter in the workbook was September.
+KNOWN_AFTER = {3: 3, 6: 3, 9: 3, 12: 4}
 
 
 def parse(raw: pd.DataFrame, latest: pd.Series | None = None,
           today: pd.Timestamp | None = None) -> pd.DataFrame:
     """Shiller's Data sheet (first four columns, header rows dropped) to a P/E frame.
 
-    `latest` is an optional daily close series; when given, the current
-    estimate uses its last close instead of Shiller's last monthly price.
+    `latest` is an optional daily close series; when given, its last close over
+    the newest earnings is added as the current estimate.
     """
     d = raw.iloc[:, :4].copy()
     d.columns = ["date", "P", "D", "E"]
@@ -73,15 +81,18 @@ def parse(raw: pd.DataFrame, latest: pd.Series | None = None,
         raise RuntimeError(f"newest Shiller earnings are for {earnings.index[-1]:%Y-%m}, "
                            f"{age} days old - the workbook has stopped updating")
 
-    pe = (price / earnings).dropna()
+    known = earnings[earnings.index.month.isin(list(KNOWN_AFTER))]
+    known.index = pd.DatetimeIndex([d + pd.DateOffset(months=KNOWN_AFTER[d.month])
+                                    for d in known.index])
+    ended = price.dropna()
+    ended.index = ended.index + pd.DateOffset(months=1)
+    pe = (ended / known.reindex(ended.index, method="ffill")).dropna()
+    pe = pe[pe.index <= today]   # the month in progress has no average price yet
     if latest is not None and len(latest.dropna()):
         last = latest.dropna()
-        when, close = last.index[-1].normalize(), float(last.iloc[-1])
-    else:
-        after = price[price.index > pe.index[-1]].dropna()
-        when, close = (after.index[-1], float(after.iloc[-1])) if len(after) else (None, None)
-    if when is not None and when > pe.index[-1]:
-        pe.loc[when] = close / float(earnings.iloc[-1])
+        when = last.index[-1].normalize()
+        if when > pe.index[-1]:
+            pe.loc[when] = float(last.iloc[-1]) / float(earnings.iloc[-1])
 
     out = pe.sort_index().to_frame("pe")
     out.index.name = "date"
@@ -115,27 +126,36 @@ def load() -> pd.DataFrame:
 def selftest() -> None:
     nan = float("nan")
     raw = pd.DataFrame([
-        [2025.1, 6735.69, 78.36, 235.44],   # October with earnings: must not read as January
-        [2026.08, 7711.32, 81.67, 284.54],
+        [2025.12, 6850.0, 79.0, 240.0],
+        [2026.03, 6900.0, 80.0, 250.0],
+        [2026.04, 7000.0, 80.0, 255.0],
+        [2026.06, 7300.0, 81.0, 270.0],
         [2026.09, 7669.41, 81.99, 295.52],
-        [2026.1, 7726.69, nan, nan],        # October, written as a float
+        [2026.1, 7726.69, nan, nan],        # October, written as a float: not January
         [2026.11, 7619.38, nan, nan],
-        [nan, "Nov price is Nov 12th close", nan, nan],
+        [2026.12, 7400.0, nan, nan],        # a month in progress
+        [nan, "Dec price is Dec 12th close", nan, nan],
     ])
-    today = pd.Timestamp("2026-11-28")
-    out = parse(raw, today=today)
-    assert list(out.index) == [pd.Timestamp(s) for s in
-                               ("2025-10-01", "2026-08-01", "2026-09-01", "2026-11-01")], out
-    assert abs(out["pe"].iloc[1] - 7711.32 / 284.54) < 1e-9, "a month with earnings is price over earnings"
-    assert abs(out["pe"].iloc[-1] - 7619.38 / 295.52) < 1e-9, \
-        "the estimate is the last price over the last earnings, months without earnings dropped"
-    assert out["pe"].notna().all(), out
+    today = pd.Timestamp("2026-12-24")
+    pe = parse(raw, today=today)["pe"]
+    # A row is stamped the month after its price, and reads the newest quarter
+    # whose reports were in by then: September's only from December.
+    for stamp, price, earned in (("2026-04-01", 6900.0, 240.0), ("2026-05-01", 7000.0, 240.0),
+                                 ("2026-07-01", 7300.0, 250.0), ("2026-10-01", 7669.41, 270.0),
+                                 ("2026-11-01", 7726.69, 270.0), ("2026-12-01", 7619.38, 295.52)):
+        assert abs(pe[stamp] - price / earned) < 1e-9, (stamp, pe[stamp])
+    assert pd.Timestamp("2026-01-01") not in pe.index, "December's earnings are not out in January"
+    assert pe.index[-1] == pd.Timestamp("2026-12-01"), "December is not over"
+    assert pe.notna().all(), pe
 
-    closes = pd.Series([7300.0, 7296.0], index=pd.to_datetime(["2026-11-26", "2026-11-27"]))
+    # Later months must not move a row that is already there.
+    before = parse(raw.iloc[:5], today=today)["pe"]
+    assert before.equals(pe.loc[before.index]), "a later month changed an earlier row"
+
+    closes = pd.Series([7300.0, 7296.0], index=pd.to_datetime(["2026-12-22", "2026-12-23"]))
     live = parse(raw, latest=closes, today=today)
-    assert live.index[-1] == pd.Timestamp("2026-11-27"), live
-    assert abs(live["pe"].iloc[-1] - 7296.0 / 295.52) < 1e-9, "a daily close replaces the monthly price"
-    assert pd.Timestamp("2026-11-01") not in live.index, "only one estimate row"
+    assert live.index[-1] == pd.Timestamp("2026-12-23"), live
+    assert abs(live["pe"].iloc[-1] - 7296.0 / 295.52) < 1e-9, "the last close over the newest earnings"
 
     try:
         parse(raw, today=pd.Timestamp("2027-06-01"))

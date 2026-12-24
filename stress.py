@@ -71,7 +71,7 @@ EVENT_DAYS, EVENT_DEPTH = 20, -0.05
 # Bump on any change that moves the published numbers - a new factor, a new
 # band, a different calibration. It rides along in score_meta.json so a reading
 # can be told apart from one this model would not have produced.
-MODEL_VERSION = "2026.10a"
+MODEL_VERSION = "2026.12a"
 # Out-of-sample days a calibration curve needs behind it before the chance it
 # produces may be published. Below this the curve is drawn from one market mood:
 # the 2003 curve, trained on 1999 alone, promised an average 50% against 8.4%
@@ -335,7 +335,10 @@ def candidates(px: pd.DataFrame, br: pd.DataFrame | None = None,
         # Two directions again, because both stories are told about this series:
         # heavy put buying as fear that marks a bottom, and light put buying as
         # an unhedged market with further to fall.
-        chain = pc.reindex(px.index).ffill(limit=5)
+        # One session back: CBOE posts a day's ratio after our run on that day, so
+        # the live reading always has yesterday's. Until 2026.12a history used the
+        # same day's, and each reading was rescored the night after it came out.
+        chain = pc.reindex(px.index).ffill(limit=5).shift(1)
         c["puts_heavy"] = chain
         c["puts_light"] = -chain
         c["puts_change_20"] = -chain.diff(20)
@@ -995,7 +998,10 @@ def build(a, live: bool = False) -> str | None:
     px = whole(settled)
     # Auxiliary feeds may publish on dates when the equity market is closed.
     px = px.loc[px["^GSPC"].notna()]
-    spx = px["^GSPC"]
+    # Outcomes are counted on every session the index traded. `whole` drops a
+    # session when any other feed has a hole in it, and twenty of the rows that
+    # are left are then more than twenty sessions.
+    spx = settled["^GSPC"].dropna()
     br = breadth.load()
     if br.empty:
         print("no breadth.csv - running without the constituent factors; "

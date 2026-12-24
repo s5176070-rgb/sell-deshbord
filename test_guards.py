@@ -131,6 +131,16 @@ class BuildTests(Scratch):
         self.assertEqual([(x["input"], x["as_of"]) for x in late], [("breadth", "2026-12-21")])
         self.assertIn("רוחב השוק (עד 21.12)", page["notice"])
 
+    def test_outcomes_are_counted_on_sessions_the_model_had_to_drop(self) -> None:
+        self.prices.loc["2020-03-02":"2020-03-20", "UUP"] = np.nan
+        self.prices.loc["2020-03-10", "^GSPC"] *= .5      # the fall sits inside the dropped weeks
+        seen = {}
+        real = stress.event_rate
+        self.swap(stress, "event_rate", lambda spx, mss: seen.setdefault("spx", spx) is None or real(spx, mss))
+        self.build()
+        self.assertIn(pd.Timestamp("2020-03-10"), seen["spx"].index)
+        self.assertTrue(stress.event_labels(seen["spx"]).loc["2020-02-28"])
+
     def test_the_ledger_only_grows(self) -> None:
         self.build()
         first = stress.LEDGER.read_text(encoding="utf-8")
@@ -210,6 +220,15 @@ class FeedTests(Scratch):
         pcr.gather(note=lambda m: None)
         stored = pd.read_csv(pcr.CSV, index_col=0, parse_dates=True)
         self.assertTrue(stored.loc[day].isna().all(), "one blank day among files is a holiday")
+
+    def test_the_reading_uses_the_put_call_ratio_it_could_have_had(self) -> None:
+        idx = pd.bdate_range("2024-01-01", periods=400)
+        px = pd.DataFrame({t: 100.0 + np.arange(400) % 7 for t in stress.TICKERS}, index=idx)
+        ratio = pd.Series(np.arange(400.0), index=idx)
+        whole = stress.candidates(px, pc=ratio)["puts_heavy"]
+        self.assertEqual(whole.iloc[-1], 398.0)
+        # And the evening it is scored, before CBOE has posted the day, it reads the same.
+        self.assertEqual(stress.candidates(px, pc=ratio.iloc[:-1])["puts_heavy"].iloc[-1], 398.0)
 
 
 class ServiceTests(Scratch):

@@ -1,233 +1,154 @@
 # Market Stress Dashboard
 
-Version 2026.09c (2026-09-12) fixes causal feature ranking, historical score
-export and event-window handling. Performance figures below predate these
-fixes and require regeneration; they do not validate the current version.
-See [LOGIC_REVIEW.md](LOGIC_REVIEW.md).
+שאלה אחת: מה הסיכוי שב-20 מפגשי המסחר הבאים מדד S&P 500 ייסגר לפחות 5% מתחת
+לסגירה של היום. לצד המספר מוצגות הראיות לכמה הוא שווה.
 
-A score that says how likely the next twenty sessions are to contain a 5% fall,
-and — more importantly — the evidence for whether that score is worth reading.
+גרסת המודל: 2026.12a. כל מספר במסמך הזה נמדד ב-24.12.2026 ושייך לגרסה הזו.
 
-The evidence is on the dashboard, not in a drawer. Every version of this model
-that failed is still in the repo, because knowing what didn't work is most of
-what makes the current number believable.
+## שלושה דברים לדעת לפני שקוראים את המספר
 
-## Run it
+1. **המודל לא הוכח כטוב יותר ממדד VIX לבדו.** על אותם 4,247 ימים, שגיאת ההסתברות
+   (Brier, נמוך עדיף) היא 0.1272 למודל ו-0.1258 ל-VIX לבדו. ההפרש בתוך הרעש.
+2. **גם מול ניחוש קבוע היתרון לא מובהק:** 0.1272 מול 0.1293.
+3. **השנים 2000–2002 אינן בהיסטוריה.** בינואר של כל אחת מהן עברו את הסף פחות מ-8
+   גורמים, ולכן אין לה ציון. בשנים האלה 41% מהימים לוו בנפילה כזו. בלעדיהן שיעור
+   הבסיס הוא 15.6%, ובכל הימים מאז 1999 הוא 18.3%.
 
-The default dashboard is now the responsive Hebrew Market Pulse website.
-It includes calibrated risk, raw MSS, interactive historical charts, selected
-factors, historical event rates, and the existing refresh/re-analysis controls.
-`website.py` renders the assets in `web/` into one self-contained HTML document.
+הפירוט ב-[MODEL.md](MODEL.md). הטבלאות: `python eval.py`.
 
-For an immediate local start from the existing SPX price file:
-
-```
-python stress.py --serve --preview --no-open
-```
-
-Open http://127.0.0.1:8765. This mode calculates on demand; it does not run the
-daily schedule. A missing model reading is shown explicitly. Refresh downloads
-prices and calculates the model; full analysis also rebuilds optional inputs.
-Without `--preview`, the usual initial calculation and daily schedule apply.
-`--full` retains the previous detailed evidence page.
+## הפעלה
 
 ```
 pip install -r requirements.txt
-python breadth.py       # once, then occasionally — builds breadth.csv (~2 min)
-python stress.py        # the dashboard, written to a file
-python stress.py --serve  # the same page with a working Refresh button
+python breadth.py            # פעם אחת: בונה את breadth.csv, כשתי דקות
+python check.py              # הקריאה של היום, בעברית
+python stress.py --serve     # הדף החי, http://127.0.0.1:8765
 ```
 
-`--serve` holds the page open on `127.0.0.1:8765` with two buttons. A file on
-disk can't recalculate itself — the browser has no way to run any of this — so
-they only appear when something is listening for them.
+| פקודה | מה היא עושה |
+|---|---|
+| `python check.py --offline` | הקריאה השמורה, בלי רשת |
+| `python stress.py --serve --preview --no-open` | הדף ממחירים שמורים, בלי לוח זמנים |
+| `python stress.py --bench` | כל הטבלאות, בלי לכתוב קבצים |
+| `python stress.py --full` | דף הראיות הישן (`board.py`) |
+| `python eval.py` | דיוק: מול ניחוש קבוע ומול VIX לבדו |
+| `python valuation.py` | מרענן את מכפיל הרווח. שום ריצה אוטומטית לא עושה את זה |
 
-| Button | What it redoes | How long |
+## הדף החי
+
+| כפתור | מה מתעדכן | זמן |
 |---|---|---|
-| **Refresh** | prices, then rescore | a few seconds |
-| **Re-analyse** | breadth counted from all 500 members, options history, then rescore | a minute or two |
+| **רענון נתונים** | מחירים, ואז חישוב | שניות |
+| **חישוב מלא** | רוחב שוק מכל 500 החברות, put/call, חוב, CNN, ואז חישוב | דקה עד שתיים |
 
-Re-analyse runs in a thread and the page polls `/status` for the stage it's on,
-because a button that holds one request open for two minutes is a button that
-times out. Each stage fails on its own: a breadth download that dies leaves the
-cached file in place and the rescore still happens, and the page says so.
+- הציון מחושב רק על מפגש שהסתיים. עד 17:00 בניו יורק מוצג הציון של אתמול, והמחירים
+  בכרטיסים הם של עכשיו.
+- אם נתון שנכנס לציון לא התעדכן בזמן, הדף ו-`check.py` אומרים איזה ומאיזה תאריך.
+- אם ריצה חדשה מאבדת יום שכבר פורסם, היא לא נכתבת. השגיאה אומרת באיזה תאריך ובאיזו
+  סדרה חסר מחיר. אם הסדרה לא מתקנת את עצמה, מוסיפים את הסגירה ל-`patches.csv`.
 
-`python stress.py --bench` prints the tables and writes nothing. `--full` writes
-the evidence page instead of the plain one. Every script has a `--selftest`.
+## הריצה היומית
 
-Those selftests are what CI runs, on 3.11 and 3.12. They build their frames in
-memory - no network, no key, no fixtures - so they check the logic under the
-numbers and never the numbers themselves. Scoring the model needs Yahoo and a
-warm `breadth.csv`, so that stays a local run.
+השרת מריץ את עצמו פעם ביום מסחר, שעה אחרי הסגירה בניו יורק (17:00 שם, חצות בישראל).
+השעון נמדד בשעון הבורסה, ומחשב שישן בזמן הסגירה משלים כשהוא מתעורר. ריצה שנכשלה חוזרת
+אחרי 10 דקות, ואז כל פעם אחרי זמן כפול, עד שעה. `.last_analysis` שומר את מועד הריצה
+האחרונה.
 
-Every run also writes **`score.csv`** — one row per day since 2008:
+אין תהליך מתוזמן שני: שני תהליכים היו מתחרים על אותם קבצים.
 
-| column | what it is |
+**Mac.** `mac/install.sh` בונה את הסביבה מ-`requirements.lock` וטוען סוכן launchd בשם
+`com.yoni.market-stress`, שמריץ את `mac/serve.sh` ומקים אותו אם נפל.
+
+```
+tail daily.log                                                 # מה קרה
+curl -X POST http://127.0.0.1:8765/analyze                     # חישוב מלא עכשיו
+launchctl kickstart -k gui/$(id -u)/com.yoni.market-stress     # הפעלה מחדש, למשל אחרי שינוי קוד
+launchctl bootout gui/$(id -u)/com.yoni.market-stress          # עצירה עד הכניסה הבאה
+```
+
+`serve.bat` הוא המקבילה ל-Windows, מהמחשב הקודם.
+
+## מה נכתב לדיסק
+
+| קובץ | תוכן |
 |---|---|
-| `score` | 0–100, today against the calmest and worst the model has ever read |
-| `chance_pct` | what that means: the % of days like this one that fell 5% in a month |
-| `percentile` | the raw factor average, before calibration |
-| `regime` | the band label, with hysteresis |
-| `walk_forward` | `False` for the pre-2012 rows, where the factors were not picked blind |
+| `score.csv` | שורה לכל מפגש מאז 1991. נבנה מחדש בכל ריצה, ולכן ציון של יום שעבר יכול לזוז מעט |
+| `score_meta.json` | מה המספרים אומרים: ההגדרה, הבסיס, הטווח, הגורמים, תאריך כל נתון |
+| `published.csv` | כל קריאה כפי שפורסמה באותו רגע. רק מוסיפים שורות. הראיה היחידה שלא נבנתה בדיעבד |
 
-`score` is a rank and `chance_pct` is a probability. 100 does not mean the market
-will fall; it means nothing in fifteen years looked worse. Quote them together.
+העמודות של `score.csv`:
 
-## It runs itself
-
-`serve.bat` has a shortcut in the Startup folder, and a scheduled task
-(*Market Stress Daily*) fires it once a day around 00:05 Israel time - just
-after the New York close - so the server holds the page at
-**http://127.0.0.1:8765**. It costs nothing to fire when the server is already
-up: `serve.bat` exits at once (the port guard sees something listening), so
-this is a once-a-day nudge, not a live-updating loop.
-
-It re-analyses itself **once per trading day, an hour after the New York close**
-— 17:00 ET, which is midnight in Israel — breadth recounted, options history
-topped up, rescored. The clock is held in exchange time and steps back off a
-weekend, so Saturday and Sunday do not rerun Friday's numbers. Public holidays
-are not in a calendar: the run happens, finds no new session in the price feed,
-and rescores the day it already had. The two buttons do the same work on demand.
-
-One process does all of it on purpose. A second scheduled job would race it for
-`breadth.csv` and each would spend the day's 25 API calls believing it had all
-of them.
-
-The clock fires on an *unserved slot*, not on a wall-clock match: a machine
-asleep at eight catches up when it wakes, and a restart at nine doesn't trigger
-a second run. `.last_analysis` holds the stamp.
-
-`serve.bat` restarts the server if it falls over, and stops if it exits 3 — the
-code for "something else is already serving this port". That check connects to
-the port rather than catching a bind error, because **on Windows a second bind
-to the same port succeeds**: `HTTPServer` sets `SO_REUSEADDR` and Windows reads
-that as permission to share the port. Four servers were running here before the
-probe existed, each doing its own daily re-analysis over the same files.
-
-```
-type daily.log                                          REM what it did
-curl -X POST http://127.0.0.1:8765/analyze              REM full re-analysis now
-del "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Market Stress Server.lnk"
-```
-
-On the Mac, `mac/install.sh` builds the venv and loads a launchd agent
-(*com.yoni.market-stress*) that runs `mac/serve.sh` at login and restarts it if
-it falls over — the same contract as `serve.bat`, exit 3 included. A Mac
-honours the port bind, but the probe still answers first.
-
-```
-tail daily.log                                                  # what it did
-curl -X POST http://127.0.0.1:8765/analyze                      # full re-analysis now
-launchctl bootout gui/$(id -u)/com.yoni.market-stress           # stop it until next login
-```
-
-## What each file does
-
-| File | Job |
+| עמודה | מה זה |
 |---|---|
-| `stress.py` | The model: candidates, yearly re-selection, walk-forward, the score |
-| `board.py` | The dashboard's look. Nothing here measures anything |
-| `breadth.py` | Counts how many S&P 500 members sit above their own 50- and 200-day average |
-| `alpha.py` | Gathers put/call history from Alpha Vantage, a few days per run |
-| `plan_checks.py` | Measures the claims in the original work plan instead of assuming them |
-| `cvs.py` | The first model. It failed. Kept as the record, and for its data helpers |
-| `patches.csv` | Closes a feed stopped publishing, with the source of each one. The fallback under CBOE, not the first stop — see Known limits |
-| `serve.bat` | Starts the server at logon; the server does the daily run itself |
-| `mac/install.sh`, `mac/serve.sh` | The same on a Mac, as a launchd agent |
-| `.github/workflows/selftests.yml` | Runs every `--selftest` on push and on a pull request |
+| `chance_pct` | ההסתברות. ריקה עד 2010 |
+| `percentile` | הציון הגולמי (MSS), ממוצע אחוזוני הגורמים. לא הסתברות |
+| `score` | המיקום של `chance_pct` בטווח של העקומה של אותה שנה. לא הסתברות |
+| `regime` | המצב. ריק בימים שאין להם ציון |
+| `walk_forward` | `True` ב-1999 ומ-2003 והלאה: הגורמים נבחרו בלי לראות את השנה |
 
-## The one rule
+## מה כל קובץ עושה
 
-**A factor gets into the score by being tested, not by sounding right.**
+| קובץ | תפקיד |
+|---|---|
+| `stress.py` | המודל: מועמדים, בחירה בכל ינואר, walk-forward, כיול, השרת |
+| `cvs.py` | מחירים, מילוי חורים, כתיבה בטוחה של קבצים. הציון שבו הוא המודל הראשון, שנכשל |
+| `eval.py` | כמה המספר שווה |
+| `check.py` | מדפיס את הקריאה. לא מחשב דבר |
+| `website.py`, `web/` | הדף החי |
+| `artifact/` | הדף לשיתוף. `template.html` הוא העיצוב, `refresh.py` ממלא אותו מהנתונים |
+| `breadth.py`, `pcr.py`, `debt.py`, `fear.py`, `valuation.py`, `alpha.py` | איסוף הנתונים |
+| `premarket.py`, `yearly.py` | הקשר לצד הציון, אף פעם לא בתוכו |
+| `board.py` | דף הראיות הישן |
+| `bench_new.py`, `plan_checks.py`, `since2000.py` | בדיקות חד-פעמיות, נשמרות כתיעוד |
+| `patches.csv` | סגירות שהוזנו ביד, עם המקור של כל אחת. ממלאות רק חור |
 
-Every candidate is re-picked each January using only the years that ended before
-it, and scored on the twelve months that follow. Stitch those years together and
-the whole track from 2012 on is out-of-sample. That is the number to quote:
+## הכלל האחד
 
-| Score | Days | Spells | 5% fall within 20 sessions | vs base | ±days | ±spells |
+**גורם נכנס לציון כי נבדק, לא כי הוא נשמע נכון.** בכל ינואר נבחרים מחדש הגורמים, רק על
+סמך השנים שהסתיימו לפניו.
+
+| ציון | ימים | רצפים | נפילה של 5% ב-20 מפגשים | מול הבסיס | ± לפי ימים | ± לפי רצפים |
 |---|---|---|---|---|---|---|
-| all days | 3,657 | — | 13.29% | 1.00× | 1.10 | 66.53 |
-| 0–44 | 1,574 | 203 | 8.26% | 0.62× | 1.36 | 3.79 |
-| 45–69 | 1,585 | 294 | 15.21% | 1.14× | 1.77 | 4.10 |
-| 70–84 | 419 | 108 | 21.96% | 1.65× | 3.96 | 7.81 |
-| 85+ | 79 | 17 | 29.11% | 2.19× | 10.02 | 21.60 |
+| כל הימים | 6,197 | — | 15.64% | 1.00× | 0.90 | — |
+| 0–44 | 2,579 | 284 | 9.93% | 0.63× | 1.15 | 3.48 |
+| 45–69 | 2,602 | 427 | 17.87% | 1.14× | 1.47 | 3.63 |
+| 70–84 | 834 | 189 | 22.66% | 1.45× | 2.84 | 5.97 |
+| 85+ | 182 | 47 | 32.42% | 2.07× | 6.80 | 13.38 |
 
-Copied from `python stress.py --bench`, which restates this and writes nothing.
-Replace the section from that output rather than editing it by hand. The spell
-count on `all days` is degenerate — the whole span is one unbroken run — so the
-code prints 1 there and its ±spells of 66.53 means nothing; the row is kept for
-its rate, which is the base every lift divides by.
+הטבלה מ-`python stress.py --bench`. הטווח לפי רצפים הוא ההגון: לשני ימים סמוכים
+משותפים 19 מתוך 20 מפגשי החלון. לפי רצפים, הרמה העליונה (19–46%) והרמה שמתחתיה (17–29%)
+חופפות, ולכן אין הוכחה שהן שונות.
 
-Fitting the same model on all history instead reports 2.31× at the top, on 207
-days and 44 spells. The gap between that and 2.19× is what selection invents,
-and it is why the dashboard shows both tables side by side.
+## מה הציון לא אומר
 
-## What the score does not say
+- **הוא מודד עומק של ירידה, לא כיוון.** אחרי ימים שבהם דלק איתות הלחץ הגבוה (93 ימים
+  מאז 2010) המדד עלה בממוצע 2.7% ב-20 מפגשים, מול 1.0% בכל הימים.
+- לכן זה איתות לסיכון גבוה, לא איתות מכירה.
 
-It predicts **drawdown depth, not direction**. Forward 20-day return from the
-top band is *positive*. A high reading argues for carrying less risk. It never
-argues for calling a top.
+## מה נבדק ונדחה
 
-The top band now reads higher than the one below it — 2.19× against 1.65× — but
-the separation does not survive its own interval. On day counts 70–84 is
-18.0–25.9% and 85+ is 19.1–39.1%; on spells, which is the honest count, they are
-14.2–29.8% and 7.5–50.7%. The second contains the first whole. Worse, 7.5% is
-below the 13.29% base, so seventeen spells are not enough to establish that the
-top band is even above average, let alone above the band beneath it. The sell
-flag sits at 85 because it fires on a fifth as many days for an accuracy that
-cannot be shown to differ, not because 85 is sharper than 70.
+לא נבחרו אף פעם ב-25 הבחירות השנתיות, בין היתר:
 
-## Things that were tested and rejected
+- `stretch` — מרחק מעל ממוצע 200 יום. שווקים מתוחים יורדים פחות.
+- `breadth_euphoria` — הטענה שהשתתפות רחבה מסמנת שיא.
+- `risk_off_20`, `risk_off_accel` — מניות צריכה מחזוריות מול צריכה בסיסית.
+- `curve_flat`, `rates_up_20` — עקום התשואות. השעון שלו הוא שנה, לא עשרים יום.
 
-Each of these was a plausible idea someone had written down. None survived a
-single one of the fifteen yearly selections:
+נבדקו מחוץ למודל ב-13.12.2026 ולא חוברו: גורם תנודתיות GARCH (כפול של `realized_vol`)
+ומשקל שווה לכל משפחת גורמים (גרוע יותר).
 
-- `stretch` — distance above the 200-day average. Stretched markets fall *less*.
-- `breadth_euphoria` — the claim that S5FI above 70% marks late-stage buying.
-  The opposite reading, thin breadth, was picked in all fifteen years.
-- `risk_off_20`, `risk_off_accel` — XLY/XLP, including the second derivative.
-- `curve_flat`, `rates_up_20` — the yield curve. Its clock is a year; this
-  model's is twenty days.
+## מגבלות ידועות
 
-## Known limits
+- **הטיית שרידות ברוחב השוק.** `breadth.py` מחיל את רשימת החברות של היום על העבר.
+  בלי גורמי הרוחב הדיוק כמעט זהה, כך שההטיה אינה מה שמחזיק את התוצאה.
+- **ההיסטוריה זזה.** שינוי בהרכב המדד או תיקון של ספק הנתונים משנה ציונים ישנים. לכן
+  קיים `published.csv`.
+- **מדגם קטן בקצה.** 182 ימים מעל 85, שהם 47 רצפים.
+- **חור במחירים מוחק את היום לכל הסדרות.** 91 מפגשים מאז 1990, 60 מהם ב-2006. את הנפילות
+  סופרים על כל המפגשים, גם אלה שנמחקו.
+- **אין לוח חגים.** בחג הריצה מחשבת שוב את אותו יום.
 
-- **Survivorship bias in breadth.** `breadth.py` applies today's membership list
-  backwards, so 2008 is measured over the companies that made it to 2026.
-  Cross-checked against TradingView's INDEX:S5FI on 2026-08-14: 69.77 vs 69.38.
-- **`^VIX3M` stopped updating on yfinance in July 2026**, along with `^VIX9D`
-  and `^VIX6M`, while `^VIX` kept printing. The term-structure factor is chosen
-  every year, so the hole had to be closed. It is closed from the exchange that
-  computes the index: `cvs.py` reads CBOE's own `VIX3M_History.csv` (keyless,
-  no account) and fills the gap before `patches.csv` gets its turn. That is a
-  primary source rather than a screenshot of one, and the two series agree to a
-  millionth over the 283 days they overlap. Only `^VIX3M` is fetched this way —
-  CBOE's `^VIX` file differs from yfinance's by up to 2.61, so it is not the
-  same series, and `^VVIX` has no `CLOSE` column at all. Verify before adding
-  one.
+## מפתח
 
-  `patches.csv` is now the **fallback under that**, for the run where the CBOE
-  download fails: it holds hand-collected closes with the source of each row,
-  and only ever fills a NaN, so it goes inert by itself the moment either the
-  exchange file or the feed comes back. Top it up by hand only if a run reports
-  it actually filled days — the line `filled from CBOE and patches.csv: ...`
-  says which source closed what. `^VVIX` is in the candidate pool and is
-  current either way.
-- **Put/call is not in the score.** The endpoint serves one date per request, so
-  the history has to be gathered a few days at a time. It stays out until 300
-  rows exist to rank it against.
-- **112 days above 85 in fourteen years.** The edge is real and the sample
-  behind it is thin. Thinner than the day count suggests, in fact: the forward
-  window is twenty sessions, so consecutive days share nineteen twentieths of
-  the path they are judged on. The table reports `spells` beside `days` for
-  that reason, and a 95% interval computed on each - `ci_days` is the
-  flattering one and `ci_spells` the defensible one. Quote the pair, the way
-  walk-forward is quoted against fitted.
-- **Intraday runs read yesterday.** `^VIX` posts a bar before the ETFs open, so
-  a run during market hours sees a last row where most factors are still empty.
-  Rather than average the third that reported, the run backs off to the last day
-  with at least 75% coverage and says which day it is reading.
-
-## The key
-
-`alpha.py` needs a free Alpha Vantage key in `.env` (see `.env.example`).
-Nothing else needs one. `.env` is gitignored — keep it that way.
+רק `alpha.py` צריך מפתח (Alpha Vantage, ב-`.env`; ראו `.env.example`). הוא אוסף יחס
+put/call של SPY כגיבוי. הציון משתמש ביחס של CBOE, שמגיע בלי מפתח. `.env` לא נכנס ל-git.
