@@ -18,9 +18,9 @@ jobs:
   selftest:
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: false          # a break on one version should not hide the other
+      fail-fast: false          # a break on one version should not hide the others
       matrix:
-        python: ["3.11", "3.12"]
+        python: ["3.11", "3.12", "3.15"]   # 3.15 is what the Mac runs
     steps:
       - uses: actions/checkout@v7
 
@@ -44,6 +44,7 @@ jobs:
       - run: python premarket.py --selftest
       - run: python yearly.py --selftest
       - run: python -m unittest test_stress_logic
+      - run: python -m unittest test_leaks
       - run: python -m unittest test_website
       - run: python -m unittest test_guards
       - run: python test_check.py
@@ -51,3 +52,6 @@ jobs:
       - run: python alpha.py --selftest
       - run: python breadth.py --selftest
       - run: python valuation.py --selftest
+      - run: python debt.py --selftest
+      - run: python pcr.py --selftest
+      - run: python fear.py --selftest
