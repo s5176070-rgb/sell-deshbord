@@ -45,6 +45,7 @@ jobs:
       - run: python yearly.py --selftest
       - run: python -m unittest test_stress_logic
       - run: python -m unittest test_website
+      - run: python -m unittest test_guards
       - run: python test_check.py
       - run: python eval.py --selftest
       - run: python alpha.py --selftest

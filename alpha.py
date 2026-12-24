@@ -74,9 +74,15 @@ def redact(text: str, key: str) -> str:
 
 def get(key: str, **params) -> dict:
     """One call. Alpha Vantage answers rate limits with HTTP 200 and a message."""
-    r = requests.get(URL, params={**params, "apikey": key}, timeout=30)
-    r.raise_for_status()
-    data = r.json()
+    try:
+        r = requests.get(URL, params={**params, "apikey": key}, timeout=30)
+        r.raise_for_status()
+        data = r.json()
+    except (requests.RequestException, ValueError) as exc:
+        # requests puts the whole URL, key included, into its error text, and
+        # that text goes to daily.log and to /status. `from None` drops the
+        # original from the traceback as well.
+        raise RuntimeError(redact(f"{type(exc).__name__}: {exc}", key)) from None
     for field in ("Note", "Information", "Error Message"):
         if field in data:
             raise RuntimeError(redact(f"{field}: {data[field]}", key))

@@ -28,7 +28,7 @@ from cvs import BANDS, regimes
 HERE = Path(__file__).parent
 META = {"regimes": ["CRITICAL", "ELEVATED", "WATCH", "NORMAL"], "event_depth": -0.05,
         "event_days": 20, "baseline_rate": 15.8, "model_version": "test",
-        "calibration": {"bucket_days": 500}}
+        "calibration": {"bucket_days": 500}, "chance_range": [13.4, 26.6]}
 NOW = pd.Timestamp("2026-09-08")
 
 
@@ -64,7 +64,6 @@ def test_reading() -> None:
     # A thin bucket is said out loud rather than dressed up with a decimal.
     thin = dict(META, calibration={"bucket_days": 12})
     assert check.reading(frame(), thin, NOW)["low_confidence"]
-    assert check.reading(frame(), thin, NOW)["margin_pp"] > 10
     raises(lambda: check.reading(frame(regime="PANIC"), META, NOW), "unknown regime")
 
 
@@ -103,6 +102,17 @@ def test_lines() -> None:
     assert "ממוצע אחוזוני הגורמים" in out, out
     fresh = "\n".join(check.lines(check.reading(frame(), META, NOW), live=True))
     assert "אזהרה" not in fresh, fresh
+    # The range is the one stress.py measured, never one worked out here.
+    assert "טווח 13–27%" in fresh, fresh
+    bare = {k: v for k, v in META.items() if k != "chance_range"}
+    assert "טווח" not in "\n".join(check.lines(check.reading(frame(), bare, NOW), live=True))
+    # An input that stopped, a factor that is absent and years never scored are said.
+    known = dict(META, factors=["a", "b", "c"], missing_factors=["b"], skipped_years=[2000, 2001],
+                 late_inputs=[{"input": "breadth", "label": "רוחב השוק", "as_of": "2026-09-03"}])
+    told = "\n".join(check.lines(check.reading(frame(), known, NOW), live=True))
+    assert "רוחב השוק בציון מעודכן רק עד 03.09.2026" in told, told
+    assert "1 מתוך 3 גורמים לא דיווחו" in told, told
+    assert "2000, 2001 אינן בבסיס" in told, told
     assert "רועננו כעת" in fresh, fresh
 
 

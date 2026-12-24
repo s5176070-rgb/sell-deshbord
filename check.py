@@ -117,12 +117,6 @@ def meta() -> dict:
         raise RuntimeError(f"{META.name} is not readable: {exc}")
 
 
-def margin(rate_pct: float, n: int) -> float:
-    """Half-width of the 95% interval around a rate, in percentage points."""
-    p = rate_pct / 100
-    return 1.96 * ((p * (1 - p) / n) ** 0.5) * 100 if n else float("inf")
-
-
 def reading(df: pd.DataFrame, m: dict, today: pd.Timestamp) -> dict:
     """The numbers, without a word of Hebrew. Formatting is the next function."""
     last = df.iloc[-1]
@@ -132,12 +126,14 @@ def reading(df: pd.DataFrame, m: dict, today: pd.Timestamp) -> dict:
     n = int(cal.get("bucket_days", 0))
     chance = float(last["chance_pct"])
     base = float(m["baseline_rate"])
-    err = margin(chance, n)
     return {
         "date": df.index[-1],
         "stale_days": (today.normalize() - df.index[-1].normalize()).days,
         "chance_pct": chance,
-        "margin_pp": err,
+        # Measured by stress.py on blocks of days, because neighbouring days
+        # share most of their outcome. Counting them one by one gave a range less
+        # than half as wide. None when the meta file predates it.
+        "range": m.get("chance_range"),
         "bucket_days": n,
         # A bucket this thin is a handful of past episodes, not a rate. Say so
         # rather than printing a decimal that implies a measurement.
@@ -164,21 +160,23 @@ def reading(df: pd.DataFrame, m: dict, today: pd.Timestamp) -> dict:
         "version": str(m["model_version"]),
         "computed_at": str(m.get("computed_at", "")),
         "walk_forward": bool(last.get("walk_forward", True)),
+        "late_inputs": m.get("late_inputs", []),
+        "missing_factors": m.get("missing_factors", []),
+        "factors": len(m.get("factors", [])),
+        "skipped_years": m.get("skipped_years", []),
     }
 
 
 def lines(r: dict, live: bool, verbose: bool = False) -> list[str]:
     """The Hebrew block. Estimate first, caveats after, never an instruction."""
-    err = r["margin_pp"]
     out = [
         "— הערכת סיכון —",
         f"תאריך הנתון: {r['date']:%d.%m.%Y}",
         # Whole percents: the interval below is wider than a tenth of a point,
         # so a decimal here would be precision the sample cannot carry.
         f"סיכוי לנפילה של {r['drop_pct']:.0f}% ב-{r['days']} מפגשים: ~{r['chance_pct']:.0f}%"
-        + (f" (טווח {r['chance_pct'] - err:.0f}–{r['chance_pct'] + err:.0f}%,"
-           f" מדגם {r['bucket_days']} ימים)" if r["bucket_days"] else ""),
-        f"בסיס היסטורי לכל יום: {r['baseline']:.0f}%  —  "
+        + (f" (טווח {r['range'][0]:.0f}–{r['range'][1]:.0f}%)" if r["range"] else ""),
+        f"בסיס היסטורי, בימים שהמודל דירג: {r['baseline']:.0f}%  —  "
         f"פי {r['lift']:.2f} מהבסיס, {r['excess_pp']:+.0f} נקודות אחוז",
         f"ציון גולמי (MSS): {r['mss']:.0f} מתוך 100 — ממוצע אחוזוני הגורמים, "
         "לא הסתברות",
@@ -186,6 +184,14 @@ def lines(r: dict, live: bool, verbose: bool = False) -> list[str]:
         f"מגמה מול {TREND_BACK} תצפיות אחורה: "
         + (f"{r['trend']:+.0f}" if r["trend"] is not None else "לא מספיק נתונים"),
     ]
+    if r["skipped_years"]:
+        out.append(f"השנים {', '.join(map(str, r['skipped_years']))} אינן בבסיס: "
+                   "המודל לא דירג אותן")
+    for late in r["late_inputs"]:
+        out.append(f"אזהרה: {late['label']} בציון מעודכן רק עד "
+                   f"{pd.Timestamp(late['as_of']):%d.%m.%Y}")
+    if r["missing_factors"]:
+        out.append(f"אזהרה: {len(r['missing_factors'])} מתוך {r['factors']} גורמים לא דיווחו")
     if r["low_confidence"]:
         out.append(f"LOW CONFIDENCE — הקריאה נשענת על {r['bucket_days']} ימים בלבד")
     if not r["walk_forward"]:

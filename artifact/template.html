@@ -1,0 +1,340 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>מד לחץ שוק לנייד</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Frank+Ruhl+Libre:wght@500;700;900&family=Rubik:wght@400;500;600;700&display=swap">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    .card { background: #ffffff; border: 1px solid #e4e0d4; border-radius: 22px; padding: 24px 26px; box-shadow: 0 1px 2px rgba(60,50,20,0.04); }
+    .mut { color: #9a9484; }
+    .ink2 { color: #6e6a5a; }
+    .row { display: flex; gap: 16px; }
+    .col { display: flex; flex-direction: column; gap: 16px; }
+    .pill { border-radius: 999px; }
+    a { color: #8a8578; } a:hover { color: #6b675c; }
+  </style>
+<style>
+  :root { color-scheme: light; }
+  body { background: #f6f1e6; color: #2a2823; }
+  @media (max-width: 640px) {
+    .sheet { padding: 16px !important; gap: 14px !important; }
+    .card { padding: 16px 15px; border-radius: 16px; }
+    .row { gap: 12px; }
+  }
+  .card > svg { max-width: 100%; }
+
+  /* Each block arrives a beat after the one above it, from 35% opacity so the
+     first painted frame is already readable. */
+  @keyframes rise { from { opacity: .35; transform: translateY(10px); } }
+  .sheet > * { animation: rise .45s cubic-bezier(.22,1,.36,1) both; }
+  .sheet > *:nth-child(2) { animation-delay: .05s; }
+  .sheet > *:nth-child(3) { animation-delay: .10s; }
+  .sheet > *:nth-child(4) { animation-delay: .15s; }
+  .sheet > *:nth-child(5) { animation-delay: .20s; }
+  .sheet > *:nth-child(n+6) { animation-delay: .25s; }
+
+  /* The ring fills to the published probability. */
+  @keyframes sweep { from { stroke-dashoffset: {{arc}}; } to { stroke-dashoffset: 0; } }
+  .gauge-arc { animation: sweep .5s cubic-bezier(.23,1,.32,1) .15s both; }
+
+  /* The six-month line draws left to right; 4000 clears its own length. */
+  @keyframes draw { from { stroke-dashoffset: 4000; } to { stroke-dashoffset: 0; } }
+  polyline[stroke-width="2.6"] { stroke-dasharray: 4000; animation: draw .6s cubic-bezier(.23,1,.32,1) both; }
+
+  /* The bars grow out of the baseline they are measured from. */
+  @keyframes grow { from { transform: scaleY(0); } }
+  svg[viewBox="0 0 760 190"] rect[width="140"] {
+    transform-box: fill-box; transform-origin: center bottom;
+    animation: grow .6s cubic-bezier(.22,1,.36,1) .25s both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sheet > *, .gauge-arc, polyline[stroke-width="2.6"],
+    svg[viewBox="0 0 760 190"] rect[width="140"] { animation: none; }
+    polyline[stroke-width="2.6"] { stroke-dasharray: none; }
+  }
+</style>
+<div class="sheet" dir="rtl" lang="he" style="font-family:'Rubik',system-ui,Arial,sans-serif;background:#f6f1e6;color:#2a2823;width:100%;max-width:1080px;margin:0 auto;padding:32px;display:flex;flex-direction:column;gap:18px">
+
+  <!-- header -->
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+    <div>
+      <div style="font-family:'Frank Ruhl Libre',serif;font-size:26px;font-weight:700">מד לחץ שוק</div>
+      <div class="mut" style="font-size:13px;margin-top:4px">{{subtitle}}</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px">
+      <div class="ink2 pill" style="font-size:13px;background:#ffffff;border:1px solid #e4e0d4;padding:7px 16px">{{date}}</div>
+      <div class="pill" style="font-size:13px;font-weight:700;background:#cfe0f7;color:#1c5cab;padding:7px 18px">{{regime}}</div>
+      <button id="refreshNow" hidden class="pill" style="font-family:inherit;font-size:13px;font-weight:600;background:#ffffff;border:1px solid #e4e0d4;color:#6e6a5a;padding:7px 17px;cursor:pointer">עדכן עכשיו</button>
+    </div>
+  </div>
+
+  <!-- premarket strip: context only, never in the score -->
+  <div class="card" style="background:#f7f5ee;padding:12px 18px">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+      <div style="font-size:14px;font-weight:700">{{open_head}}</div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <div class="pill" style="font-size:12.5px;font-weight:700;background:#f1ece0;color:#6a6455;padding:4px 12px">{{futures}}</div>
+        <div class="pill" style="font-size:12.5px;font-weight:700;background:#eceadf;color:#6b675c;padding:4px 12px">{{last_move}}</div>
+        <div class="mut" style="font-size:12px">לא נכנס לציון — רק להקשר</div>
+      </div>
+    </div>
+    <div class="mut" style="font-size:12px;margin-top:8px">{{futures_note}}</div>
+  </div>
+
+  <!-- hero: ring gauge + headline -->
+  <div class="row" style="flex-wrap:wrap">
+    <div class="card" style="flex:1 1 300px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:#f7f5ee">
+      <svg viewBox="0 0 200 200" style="width:190px;height:190px">
+        <circle cx="100" cy="100" r="80" fill="none" stroke="#cfe0f7" stroke-width="16"/>
+        <circle class="gauge-arc" cx="100" cy="100" r="80" fill="none" stroke="#2a78d6" stroke-width="16"
+          stroke-linecap="round" stroke-dasharray="{{arc}} 502.65" stroke-dashoffset="0"
+          transform="rotate(-90 100 100)"/>
+        <line {{base_tick}} stroke="#9a9484" stroke-width="2.4" stroke-linecap="round"/>
+        <text x="100" y="96" text-anchor="middle" font-family="'Frank Ruhl Libre',serif" font-size="40" font-weight="700" fill="#2a2823">{{chance}}%</text>
+        <text x="100" y="122" text-anchor="middle" font-family="Rubik,sans-serif" font-size="13" fill="#9a9484">סיכוי לנפילה</text>
+      </svg>
+      <div class="ink2" style="font-size:13px;font-weight:600">מתוך 100, ציון גולמי: {{mss}}</div>
+      <div class="mut" style="font-size:11.5px">הטבעת בסולם 0–40%; הקו הדק = {{base}}%, הבסיס בכל הימים שדורגו</div>
+    </div>
+
+    <div class="card" style="flex:2 1 420px;display:flex;flex-direction:column;justify-content:center;gap:14px">
+      <div style="font-size:16px;line-height:1.7">
+        זה הסיכוי שמדד ה-S&amp;P 500 יפול ב-5% או יותר, במהלך 20 ימי המסחר הקרובים.
+      </div>
+      <div class="row" style="gap:10px;flex-wrap:wrap">
+        <div class="pill" style="display:flex;align-items:center;gap:8px;background:#f1ece0;padding:8px 16px">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6b675c" stroke-width="2.4" stroke-linecap="round">{{trend_icon}}</svg>
+          <span style="font-size:13px;font-weight:600">{{trend}}</span>
+        </div>
+        <div class="pill" style="display:flex;align-items:center;gap:8px;{{signal_style}};padding:8px 16px">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/>{{signal_icon}}</svg>
+          <span style="font-size:13px;font-weight:600">{{signal}}</span>
+        </div>
+        <div class="pill" style="display:flex;align-items:center;gap:8px;background:#cfe0f7;padding:8px 16px">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6b675c" stroke-width="2.4" stroke-linecap="round">{{market_icon}}</svg>
+          <span style="font-size:13px;font-weight:600">{{market}}</span>
+        </div>
+      </div>
+      <div class="mut" style="font-size:12.5px">מודל: נתוני {{date}}, {{reported}}. הציון מחושב ממחירי סגירה; תנועת השוק שלמעלה מוצגת להקשר.</div>
+    </div>
+  </div>
+
+  <!-- history line chart -->
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px">
+      <div style="font-family:'Frank Ruhl Libre',serif;font-size:17px;font-weight:700">הסיכוי לנפילה — 6 החודשים האחרונים</div>
+      <div class="mut" style="font-size:12px">130 ימי מסחר אחרונים, החל ב-{{history_from}}</div>
+    </div>
+    <svg viewBox="0 0 860 200" style="width:100%;height:auto;display:block;margin-top:10px">
+      <defs>
+        <linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#2a78d6" stop-opacity="0.30"/>
+          <stop offset="100%" stop-color="#2a78d6" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <line x1="0" y1="{{base_y}}" x2="860" y2="{{base_y}}" stroke="#8a8578" stroke-width="1.4" stroke-dasharray="6 4"/>
+      <polygon fill="url(#areaFill)" points="0,190 {{history}} 860,190"/>
+      <polyline fill="none" stroke="#2a78d6" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"
+        points="{{history}}"/>
+      <circle cx="860" cy="{{history_y}}" r="5" fill="#2a78d6"/>
+      <text x="6" y="20" font-family="Rubik,sans-serif" font-size="11.5" fill="#9a9484" direction="ltr">{{history_hi}}%</text>
+      <text x="6" y="188" font-family="Rubik,sans-serif" font-size="11.5" fill="#9a9484" direction="ltr">{{history_lo}}%</text>
+      <text x="854" y="{{base_label_y}}" text-anchor="start" direction="rtl" font-family="Rubik,sans-serif" font-size="11.5" fill="#8a8578">ממוצע {{base}}%</text>
+      <text x="6" y="199" font-family="Rubik,sans-serif" font-size="11.5" fill="#9a9484" direction="ltr">{{history_start}}</text>
+      <text x="854" y="199" text-anchor="start" direction="rtl" font-family="Rubik,sans-serif" font-size="11.5" fill="#2a2823" font-weight="600">היום</text>
+    </svg>
+    <div class="mut" style="font-size:12px;margin-top:8px">הזמן רץ שמאלה לימין: הנקודה הימנית היא היום. מעל המקווקו — גבוה מיום רגיל.</div>
+  </div>
+
+  <!-- band comparison bar chart -->
+  <div class="card">
+    <div style="font-family:'Frank Ruhl Libre',serif;font-size:17px;font-weight:700">מה קרה בעבר בכל רמת ציון</div>
+    <div class="mut" style="font-size:12px;margin-top:2px">אחוז הפעמים שנפילה של 5% הגיעה תוך 20 יום, לפי הרמה שהציון היה בה</div>
+    <svg viewBox="0 0 760 190" style="width:100%;height:auto;display:block;margin-top:14px">
+{{bars}}
+      <line x1="20" y1="150" x2="740" y2="150" stroke="#e4e0d4" stroke-width="1.5"/>
+    </svg>
+    <div class="mut" style="font-size:12px;margin-top:8px">{{band_note}}</div>
+  </div>
+
+  <!-- the six technical charts behind the score -->
+  <div>
+    <div style="font-family:'Frank Ruhl Libre',serif;font-size:17px;font-weight:700;margin-bottom:4px">המדדים שמאחורי הציון</div>
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px"><div class="mut" style="font-size:12px">250 ימי מסחר אחרונים, עד {{date}}</div><div style="display:flex;align-items:center;gap:6px"><svg width="22" height="10" style="display:block"><line x1="0" y1="5" x2="22" y2="5" stroke="#2a78d6" stroke-width="2.2" stroke-linecap="round"/></svg><span class="mut" style="font-size:12px">המדד עצמו</span></div><div style="display:flex;align-items:center;gap:6px"><svg width="22" height="10" style="display:block"><line x1="0" y1="5" x2="22" y2="5" stroke="#9a9484" stroke-width="1.8" stroke-linecap="round"/></svg><span class="mut" style="font-size:12px">הממוצע שנגזר ממנו</span></div><div style="display:flex;align-items:center;gap:6px"><svg width="22" height="10" style="display:block"><line x1="0" y1="5" x2="22" y2="5" stroke="#9a9484" stroke-width="1.2" stroke-dasharray="4 4"/></svg><span class="mut" style="font-size:12px">סף</span></div></div>
+    <div class="row" style="flex-wrap:wrap">
+
+      <div class="card" style="flex:1 1 320px">
+        <div style="font-size:13.5px;font-weight:700">S&amp;P 500 מול הממוצע ל-200 יום{{spx_tag}}</div>
+        <div class="mut" style="font-size:11.5px;margin-top:2px">כשהמדד יורד מתחת לממוצע הארוך — זה איתות מגמה, לא רק תנודה יומית.</div>
+        <svg viewBox="0 0 380 110" style="width:100%;height:auto;display:block;margin-top:8px">
+          <polyline fill="none" stroke="#9a9484" stroke-width="1.8" points="{{spx_mean}}"/>
+          <polyline fill="none" stroke="#2a78d6" stroke-width="2.2" points="{{spx_line}}"/>
+        </svg>
+      </div>
+
+      <div class="card" style="flex:1 1 320px">
+        <div style="font-size:13.5px;font-weight:700">משקל שווה מול משוקלל (RSP/SPY){{rsp_tag}}</div>
+        <div class="mut" style="font-size:11.5px;margin-top:2px">ירידה = פחות ופחות חברות מובילות את העלייה במדד.</div>
+        <svg viewBox="0 0 380 110" style="width:100%;height:auto;display:block;margin-top:8px">
+          <polyline fill="none" stroke="#9a9484" stroke-width="1.8" points="{{rsp_mean}}"/>
+          <polyline fill="none" stroke="#2a78d6" stroke-width="2.2" points="{{rsp_line}}"/>
+        </svg>
+      </div>
+
+      <div class="card" style="flex:1 1 320px">
+        <div style="font-size:13.5px;font-weight:700">תנודתיות (VIX){{vix_tag}}</div>
+        <div class="mut" style="font-size:11.5px;margin-top:2px">קו מקווקו = רמת 20, סף שמעליו נחשב "עצבני".</div>
+        <svg viewBox="0 0 380 110" style="width:100%;height:auto;display:block;margin-top:8px">
+          <line x1="0" y1="{{vix_20}}" x2="380" y2="{{vix_20}}" stroke="#9a9484" stroke-width="1.2" stroke-dasharray="4 4"/>
+          <polyline fill="none" stroke="#9a9484" stroke-width="1.8" points="{{vix_mean}}"/>
+          <polyline fill="none" stroke="#2a78d6" stroke-width="2.2" points="{{vix_line}}"/>
+        </svg>
+      </div>
+
+      <div class="card" style="flex:1 1 320px">
+        <div style="font-size:13.5px;font-weight:700">רוטציה הגנתית (XLP/S&amp;P){{xlp_tag}}</div>
+        <div class="mut" style="font-size:11.5px;margin-top:2px">מוצרי צריכה בסיסיים מול המדד — כסף שזז בשקט הצידה.</div>
+        <svg viewBox="0 0 380 110" style="width:100%;height:auto;display:block;margin-top:8px">
+          <polyline fill="none" stroke="#9a9484" stroke-width="1.8" points="{{xlp_mean}}"/>
+          <polyline fill="none" stroke="#2a78d6" stroke-width="2.2" points="{{xlp_line}}"/>
+        </svg>
+      </div>
+
+      <div class="card" style="flex:1 1 320px">
+        <div style="font-size:13.5px;font-weight:700">תיאבון לסיכון (XLY/XLP){{xly_tag}}</div>
+        <div class="mut" style="font-size:11.5px;margin-top:2px">צריכה מרצון מול צריכה הכרחית — מה שאנשים קונים מבחירה, לא מהכרח.</div>
+        <svg viewBox="0 0 380 110" style="width:100%;height:auto;display:block;margin-top:8px">
+          <polyline fill="none" stroke="#9a9484" stroke-width="1.8" points="{{xly_mean}}"/>
+          <polyline fill="none" stroke="#2a78d6" stroke-width="2.2" points="{{xly_line}}"/>
+        </svg>
+      </div>
+
+      <div class="card" style="flex:1 1 320px">
+        <div style="font-size:13.5px;font-weight:700">רוחב השוק{{breadth_tag}}</div>
+        <div class="mut" style="font-size:11.5px;margin-top:2px">אחוז מתוך 500 החברות שנסחרות מעל הממוצע הנע שלהן (50 יום / 200 יום).</div>
+        <svg viewBox="0 0 380 110" style="width:100%;height:auto;display:block;margin-top:8px">
+          <polyline fill="none" stroke="#9a9484" stroke-width="1.8" points="{{breadth_mean}}"/>
+          <polyline fill="none" stroke="#2a78d6" stroke-width="2.2" points="{{breadth_line}}"/>
+        </svg>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- three context cards: sentiment, debt, breadth -->
+  <div class="row" style="flex-wrap:wrap">
+    <div class="card" style="flex:1 1 260px;background:#eceadf">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div style="font-size:14px;font-weight:700">סנטימנט משקיעים</div>
+        <div class="pill" style="font-size:12.5px;font-weight:700;background:#eceadf;color:#1c5cab;padding:4px 12px">{{fear_now}}</div>
+      </div>
+      <svg viewBox="0 0 260 70" style="width:100%;height:auto;display:block;margin-top:10px">
+        <polyline fill="none" stroke="#8a8578" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"
+          points="{{fear_line}}"/>
+        <circle cx="260" cy="{{fear_y}}" r="3.8" fill="#8a8578"/>
+      </svg>
+      <div class="mut" style="font-size:12px;margin-top:6px">{{fear_note}}</div>
+    </div>
+
+    <div class="card" style="flex:1 1 260px;background:#eceadf">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div style="font-size:14px;font-weight:700">חוב פדרלי</div>
+        <div class="pill" style="font-size:12.5px;font-weight:700;background:#eceadf;color:#6b675c;padding:4px 12px">{{debt_now}}</div>
+      </div>
+      <svg viewBox="0 0 260 70" style="width:100%;height:auto;display:block;margin-top:10px">
+        <polyline fill="none" stroke="#8a8578" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"
+          points="{{debt_line}}"/>
+        <circle cx="260" cy="{{debt_y}}" r="3.8" fill="#8a8578"/>
+      </svg>
+      <div class="mut" style="font-size:12px;margin-top:6px">{{debt_note}}</div>
+    </div>
+
+    <div class="card" style="flex:1 1 260px;background:#eceadf">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div style="font-size:14px;font-weight:700">רוחב השוק (S5FI)</div>
+        <div class="pill" style="font-size:12.5px;font-weight:700;background:#eceadf;color:#6b675c;padding:4px 12px">{{s5fi_now}}</div>
+      </div>
+      <svg viewBox="0 0 260 70" style="width:100%;height:auto;display:block;margin-top:10px">
+        <polyline fill="none" stroke="#2a78d6" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"
+          points="{{s5fi_line}}"/>
+        <circle cx="260" cy="{{s5fi_y}}" r="3.8" fill="#2a78d6"/>
+      </svg>
+      <div class="mut" style="font-size:12px;margin-top:6px">{{s5fi_note}}</div>
+    </div>
+  </div>
+
+  <!-- plain language explainer -->
+  <div class="card">
+    <div style="font-family:'Frank Ruhl Libre',serif;font-size:17px;font-weight:700;margin-bottom:16px">מה זה אומר, בפשטות</div>
+    <div class="col" style="gap:14px">
+      <div style="display:flex;gap:14px;align-items:flex-start">
+        <div style="width:30px;height:30px;border-radius:50%;background:#eceadf;flex:none;display:flex;align-items:center;justify-content:center">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8a8578" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5l3 2"/></svg>
+        </div>
+        <div class="ink2" style="font-size:14px;line-height:1.7;padding-top:5px">{{plain_model}}</div>
+      </div>
+      <div style="display:flex;gap:14px;align-items:flex-start">
+        <div style="width:30px;height:30px;border-radius:50%;background:#cfe0f7;flex:none;display:flex;align-items:center;justify-content:center">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6b675c" stroke-width="2.4" stroke-linecap="round"><path d="M4 19 L9 11 L14 15 L20 5"/></svg>
+        </div>
+        <div class="ink2" style="font-size:14px;line-height:1.7;padding-top:5px">ככל שהציון גבוה יותר, בעבר קרו יותר נפילות של 5% תוך 20 יום. זו לא תחזית — זו סטטיסטיקה על העבר.</div>
+      </div>
+      <div style="display:flex;gap:14px;align-items:flex-start">
+        <div style="width:30px;height:30px;border-radius:50%;background:#eceadf;flex:none;display:flex;align-items:center;justify-content:center">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6b675c" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><circle cx="12" cy="16" r="0.5" fill="#6b675c"/></svg>
+        </div>
+        <div class="ink2" style="font-size:14px;line-height:1.7;padding-top:5px">{{plain_reading}}</div>
+      </div>
+      <div style="display:flex;gap:14px;align-items:flex-start">
+        <div style="width:30px;height:30px;border-radius:50%;background:#eceadf;flex:none;display:flex;align-items:center;justify-content:center">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8a8578" stroke-width="2.4" stroke-linecap="round"><path d="M8 12 L11 15 L16 9"/><circle cx="12" cy="12" r="9"/></svg>
+        </div>
+        <div class="ink2" style="font-size:14px;line-height:1.7;padding-top:5px">{{plain_signal}}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="mut" style="font-size:11.5px;text-align:center;padding-top:4px">
+    לא ייעוץ השקעות · עיצוב בהשראת מערכת "Zenith Ethereal"
+  </div>
+
+</div>
+
+<script>
+// The refresh button only exists when serve.py is behind the page. Published
+// to claude.ai there is no process to post to, so it stays hidden rather than
+// offering something it cannot do.
+(function () {
+  var btn = document.getElementById('refreshNow');
+  var local = location.protocol === 'http:' &&
+    (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
+  if (!btn || !local) return;
+  btn.hidden = false;
+  btn.addEventListener('click', function () {
+    var started = Date.now();
+    btn.disabled = true;
+    btn.style.cursor = 'progress';
+    btn.textContent = 'מרענן…';
+    var tick = setInterval(function () {
+      var s = Math.round((Date.now() - started) / 1000);
+      btn.textContent = 'מרענן… ' + s + ' שנ׳';
+    }, 1000);
+    var stop = function (text) {
+      clearInterval(tick);
+      btn.textContent = text;
+      btn.disabled = false;
+      btn.style.cursor = 'pointer';
+    };
+    fetch('/refresh', { method: 'POST' })
+      .then(function (r) { return r.json(); })
+      .then(function (res) {
+        // The page is rewritten on disk, so the new numbers arrive by reload.
+        if (res.ok) { clearInterval(tick); location.reload(); return; }
+        stop('נכשל · ' + (res.error || 'ראו את חלון serve.py'));
+      })
+      .catch(function (e) { stop('נכשל · ' + e.message); });
+  });
+})();
+</script>
+
+</body></html>

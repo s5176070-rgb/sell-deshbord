@@ -14,6 +14,9 @@ fi
 # room, not a fix: find the handle leak if it ever reaches this too.
 ulimit -n 4096
 export PYTHONIOENCODING=utf-8
+# Unbuffered: block-buffered output lost the 2026-12-08 reading at a restart and
+# kept every night's result out of the log until the next one.
+export PYTHONUNBUFFERED=1
 echo >> daily.log
 echo "==== server start $(date)" >> daily.log
 "$PY" stress.py --serve --no-open >> daily.log 2>&1

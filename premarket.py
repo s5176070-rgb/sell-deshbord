@@ -130,6 +130,17 @@ def market_session(at: pd.Timestamp) -> str:
     return "סגור"
 
 
+def is_gap(at: pd.Timestamp) -> bool:
+    """Was this quote made before the open it would be a gap for?
+
+    Outside those hours Yahoo's previous close is one session older, so the
+    same sum gives the whole move of a session that is over. The page's daily
+    run is an hour after the close, and set that move beside the record of open
+    gaps every evening until 2026-12-24.
+    """
+    return market_session(at) == "פרימרקט"
+
+
 def snapshot() -> dict:
     """JSON-ready live context for the dashboard; never changes the MSS score."""
     quotes = live()
@@ -138,10 +149,11 @@ def snapshot() -> dict:
     newest = max(es_at, spy_at)
     age = max(0, int((pd.Timestamp.now(tz="UTC") - newest.tz_convert("UTC")).total_seconds() // 60))
     es_pct = float(quotes["ES=F"]) * 100
-    label, _ = bucket_of(es_pct)
-    history = table(offline=True)
-    match = history[history["מה קרה לפני הפתיחה"] == label]
+    gap = is_gap(es_at)
     historical = None
+    label, _ = bucket_of(es_pct)
+    history = table(offline=True) if gap else pd.DataFrame({"מה קרה לפני הפתיחה": []})
+    match = history[history["מה קרה לפני הפתיחה"] == label]
     if not match.empty:
         row = match.iloc[0]
         historical = {
@@ -152,7 +164,8 @@ def snapshot() -> dict:
         }
     return {
         "session": market_session(newest),
-        "status": status(es_pct),
+        "status": status(es_pct) if gap else None,
+        "gap": gap,
         "is_stale": age > 30,
         "age_minutes": age,
         "es": {"change_pct": es_pct, "at": es_at.tz_convert("Asia/Jerusalem").isoformat()},
@@ -188,12 +201,13 @@ def report(offline: bool) -> None:
         es = now["ES=F"] * 100
         stamp = now["ES=F_at"].tz_convert("Asia/Jerusalem").strftime("%d.%m %H:%M")
         print("— פרימרקט —")
-        print(status(es))
+        print(status(es) if is_gap(now["ES=F_at"]) else
+              f"אין עדיין פער פתיחה: הציטוט הוא מ{market_session(now['ES=F_at'])}")
         print(f"חוזי S&P: {es:+.2f}%   SPY: {now['SPY'] * 100:+.2f}%"
               f"   ({stamp} שעון ישראל)")
         label, _ = bucket_of(es)
         row = t[t["מה קרה לפני הפתיחה"] == label]
-        if not row.empty:
+        if is_gap(now["ES=F_at"]) and not row.empty:
             r = row.iloc[0]
             print(f"היסטורית, פתיחות מהסוג הזה ({label}, {r['ימים']} ימים):")
             print(f"  ירדו 2% ומעלה באותו יום: {r['ירד 2%+ באותו יום']}%")
@@ -224,6 +238,7 @@ def selftest() -> None:
     assert market_session(monday.replace(hour=10)) == "מסחר רגיל"
     assert market_session(monday.replace(hour=17)) == "אפטר־מרקט"
     assert market_session(pd.Timestamp("2026-09-13 10:00", tz="America/New_York")) == "סגור"
+    assert is_gap(monday) and not is_gap(monday.replace(hour=16, minute=50)), "after the close is no gap"
     print("selftest ok")
 
 

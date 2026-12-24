@@ -5,7 +5,7 @@ price or run the model, so a button there could only ever lie. Served from here
 it can be real - the button posts to this process, which runs the same scripts
 a refresh runs by hand and then the browser reloads the rewritten page.
 
-    python artifact/serve.py          # then open http://127.0.0.1:8766
+    python artifact/serve.py          # then open http://127.0.0.1:8768
 
 What the button does NOT do is publish. The two artifact URLs are updated by
 Claude and by nothing else, so the local page can be ahead of them. The page
@@ -27,7 +27,9 @@ from pathlib import Path
 HERE = Path(__file__).parent
 PROJECT = HERE.parent
 PAGE = HERE / "page.html"
-HOST, PORT = "127.0.0.1", 8766
+# 8766 belongs to the swing board on this machine, which shows the same page.
+HOST, PORT = "127.0.0.1", 8768
+ORIGINS = {f"http://{name}:{PORT}" for name in (HOST, "localhost")}
 
 # In the order the data depends on it: the feeds, then the score, then the page.
 # breadth.py is the slow one, about two minutes on its own.
@@ -90,6 +92,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/refresh":
             self.send_error(404)
+            return
+        # Any page open in the browser can post here; the browser names its origin.
+        origin = self.headers.get("Origin")
+        if origin and origin not in ORIGINS:
+            self.send_error(403)
             return
         if not running.acquire(blocking=False):
             self.send_json(409, {"ok": False, "error": "רענון אחר עוד רץ"})

@@ -40,6 +40,8 @@ import pandas as pd
 import requests
 import yfinance as yf
 
+from cvs import save_feed
+
 CSV = Path(__file__).with_name("breadth.csv")
 WIKI = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 # 1996, not 2005: 337 of today's members were already trading in 1999, above
@@ -189,10 +191,11 @@ def main() -> int:
     tickers = members()
     print(f"{len(tickers)} members, downloading from {a.start}...")
     frame = build(tickers, a.start)
-    if frame.empty:
-        print("nothing came back", file=sys.stderr)
+    try:
+        save_feed(CSV, frame)
+    except RuntimeError as exc:
+        print(exc, file=sys.stderr)
         return 1
-    frame.to_csv(CSV)
     print(f"wrote {CSV} - {len(frame)} days, {frame.index[0]:%Y-%m-%d} to {frame.index[-1]:%Y-%m-%d}")
     print(frame.tail(3).to_string())
     return 0

@@ -29,6 +29,8 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from cvs import write_atomic
+
 CSV = Path(__file__).with_name("fear.csv")
 URL = "https://production.dataviz.cnn.io/index/fearandgreed/graphdata"
 # The endpoint answers HTML to a bare request and JSON only to a browser-shaped
@@ -76,7 +78,7 @@ def gather() -> tuple[int, int]:
     """Merge the published year into the cache. Returns (new days, total)."""
     cached = load()
     out = merge(fetch(), cached)
-    out.to_csv(CSV, index_label="date")
+    write_atomic(CSV, out.to_csv(index_label="date"))
     return len(out) - len(cached), len(out)
 
 

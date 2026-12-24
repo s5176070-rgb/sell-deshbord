@@ -8,10 +8,13 @@ volatility rising, breadth narrowing, credit widening, trend breaking.
 Nothing here is scored on data it was chosen with. Every January the factors
 are re-picked using only the years that ended before that January, and the
 score those factors produce is recorded for the twelve months that follow.
-Stitch the years together and the whole track from 2012 on is out-of-sample -
-not one lucky split, fifteen consecutive ones. Re-picking yearly also means a
-factor that stops working stops being used, which a single fixed selection
-cannot do.
+Stitch the years together and the track from 1999 on is out of sample, with one
+gap: in 2000, 2001 and 2002 fewer than MIN_CHOSEN factors cleared the bar, so
+the dot-com bear has no score and is in none of the rates. Re-picking yearly
+also means a factor that stops working stops being used, which a single fixed
+selection cannot do. The bench itself, MIN_CAL and the number of buckets were
+chosen by people who had seen these years, so the track is walk-forward and not
+an untouched test. The untouched one is published.csv, from November 2026 on.
 
 Two details that would quietly distort this if left alone, both handled: the
 ranking window only ever looks backwards, and the last 20 rows of each training
@@ -25,15 +28,18 @@ would report the run-up to a January as calmer than it was.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import os
+import socket
 import sys
 from datetime import datetime
 import time
 import webbrowser
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 import alpha
@@ -45,7 +51,8 @@ import pcr
 import valuation
 import website
 from cvs import BANDS as cvs_bands
-from cvs import closes, forward, patch, pct_rank, regimes, stale
+from cvs import (download, forward, holed, pct_rank, regimes, save_feed, stale, whole,
+                 write_atomic)
 
 TICKERS = ["^GSPC", "^VIX", "^VIX3M", "^VVIX", "RSP", "SPY", "XLY", "XLP", "XLU", "HYG",
            "LQD", "TLT", "^TNX", "^IRX", "^TYX",
@@ -67,7 +74,7 @@ EVENT_DAYS, EVENT_DEPTH = 20, -0.05
 MODEL_VERSION = "2026.10a"
 # Out-of-sample days a calibration curve needs behind it before the chance it
 # produces may be published. Below this the curve is drawn from one market mood:
-# the 2003 curve, trained on 1999-2002, promised an average 50% against 8.4%
+# the 2003 curve, trained on 1999 alone, promised an average 50% against 8.4%
 # realised, and in several years cummax flattened it into a single constant that
 # carried no information at all. Seven and a half years is the shortest window
 # measured to beat its own base rate; see CALIBRATION.md. Days before the first
@@ -97,6 +104,22 @@ MARKET_TZ = "America/New_York"
 # any zone and move between them, but the close does not.
 DAILY_AT = 17
 STAMP = Path(__file__).with_name(".last_analysis")
+SCORES = Path(__file__).with_name("score.csv")
+META = Path(__file__).with_name("score_meta.json")
+# Every reading as it stood when it was published. score.csv is rebuilt from
+# scratch on each run, so a day's number moves after the fact - by 0.66 points
+# on average and up to 2.6 over November and December 2026. Append only.
+LEDGER = Path(__file__).with_name("published.csv")
+# Published sessions a new run must still contain. See `vanished`.
+RECENT = 30
+# Which chosen factors each gathered input feeds, and how many sessions it may
+# trail the reading before the reader is told. CBOE posts a day's put/call ratio
+# after our run, and Treasury skips bond-market holidays; breadth is counted in
+# the same run as the prices, so one session behind is already late.
+INPUTS = {"breadth": ("breadth_", 0), "put_call": ("puts_", 1),
+          "debt": ("debt_", 1), "valuation": ("pe_", 25)}
+INPUT_NAMES = {"breadth": "רוחב השוק", "put_call": "יחס put/call",
+               "debt": "החוב הפדרלי", "valuation": "מכפיל הרווח"}
 LOCAL_HOSTS = Path(__file__).with_name("allowed_hosts.txt")
 
 
@@ -137,8 +160,8 @@ def candidates(px: pd.DataFrame, br: pd.DataFrame | None = None,
     c["vix_term"] = vix / px["^VIX3M"]
     c["vix_term_5d"] = (vix / px["^VIX3M"]).diff(5)
     # ^VIX3M, ^VIX9D and ^VIX6M all stopped updating on yfinance in July 2026
-    # while ^VIX kept printing, so the term-structure factor - chosen in every
-    # one of the fifteen selections - has been missing from the live reading.
+    # for a month while ^VIX kept printing, and the term-structure factor went
+    # missing from the live reading until cvs.cboe filled it from the exchange.
     # VVIX over VIX is a different measure, not a substitute: the price of
     # protection against volatility itself, against volatility. It is offered as
     # a candidate on the same terms as everything else, and it is current.
@@ -420,7 +443,7 @@ def rank_against_drawdown(ranked: pd.DataFrame, spx: pd.Series) -> pd.Series:
 def select(corr: pd.Series) -> list[str]:
     """Candidates that cleared the bar. No optimiser, equal weight among them.
 
-    With sixteen candidates and one market, a weight optimiser fits the 2008 and
+    With sixty-odd candidates and one market, a weight optimiser fits the 2008 and
     2020 crashes and calls it a model. Equal weight has nothing to fit.
     """
     return list(corr.index[corr <= MIN_CORR])
@@ -463,10 +486,9 @@ def score(ranked: pd.DataFrame, chosen: list[str]) -> pd.DataFrame:
     out["dispersion"] = ranked[chosen].std(axis=1)
     out["regime"] = regimes(out["MSS"])
     # The flag sits at 85, and the honest reason is not that 85 is better than
-    # 70. On the current walk-forward the top band reads higher - 2.19x at 85+
-    # against 1.65x at 70-84 - but on seventeen spells its interval is 7.5-50.7%
-    # against 14.2-29.8%, which contains the band below it whole and reaches
-    # under the 13.29% base. Earlier runs had the two the other way round. The
+    # 70. On the walk-forward of 2026-12-24 the top band reads higher - 32% at
+    # 85+ against 23% at 70-84 - but counted by spells the two are 19-46% and
+    # 17-29%, and they overlap. Earlier runs had the two the other way round. The
     # separation is not established, so the choice is only how often you want to
     # be told: 85 fires on a fifth as many days. Someone who would rather have
     # the earlier, noisier warning should set this to 70 and expect five times
@@ -497,7 +519,9 @@ def historical_scores(res: pd.DataFrame, oos: pd.Series) -> pd.DataFrame:
     res.loc[(res.index >= oos.index[0]) & ~res.index.isin(oos.index), "MSS"] = float("nan")
     res["MSS_5d"] = res["MSS"].diff(5)
     res["MSS_10d"] = res["MSS"].diff(10)
-    res["regime"] = regimes(res["MSS"])
+    # Hysteresis runs over every row; the label is kept only where there is a
+    # score, or 1991-1998 and 2000-2002 would read as eleven calm years.
+    res["regime"] = regimes(res["MSS"]).where(res["MSS"].notna())
     res["signal"] = (res["MSS"] >= FLAG).rolling(3).sum() >= 2
     return res
 
@@ -597,7 +621,6 @@ def chance(score, curve: pd.DataFrame):
     Takes one number or a whole series, and gives back a percentage: out of a
     hundred days that looked like this one, how many fell.
     """
-    import numpy as np
     out = np.interp(score, curve["score"], curve["rate"])
     return pd.Series(out, index=score.index) if isinstance(score, pd.Series) else float(out)
 
@@ -606,7 +629,7 @@ def relative(chance_pct, curve: pd.DataFrame):
     """The same reading stretched over 0-100, against its own observed range.
 
     The honest probability only ever runs from about 5% to about 23%, because
-    that is the whole span the market has offered in fifteen years. As a number
+    that is the whole span the market has offered in the years behind it. As a number
     to watch that is nearly useless - every real day reads as "small" and the
     difference between a calm week and the worst week of 2020 is eighteen
     points near the bottom of the dial. This puts 0 at the calmest the model has
@@ -614,11 +637,39 @@ def relative(chance_pct, curve: pd.DataFrame):
     full width of the evidence.
 
     It is a rank, not a probability, and the two must always be shown together:
-    100 here does not mean the market will fall, it means nothing in fifteen
-    years looked worse than this. `chance` is the number that means what it says.
+    100 here does not mean the market will fall, it means nothing in the years
+    behind the curve looked worse than this. `chance` is the number that means what it says.
     """
     lo, hi = curve["rate"].min(), curve["rate"].max()
     return (chance_pct - lo) / ((hi - lo) or 1.0) * 100
+
+
+def curve_days(oos: pd.Series, hit: pd.Series, year: int) -> pd.Series:
+    """The scored days, with a known outcome, that January `year` could have seen."""
+    past = oos[oos.index < f"{year}-01-01"].iloc[:-EVENT_DAYS].dropna()
+    return past[hit.reindex(past.index).notna()]
+
+
+def chance_interval(score: float, past: pd.Series, hit: pd.Series,
+                    block: int = 60, draws: int = 400) -> tuple[float, float]:
+    """95% range of the chance read at `score`, in percent.
+
+    The curve is redrawn from its own days, resampled in blocks of sixty
+    sessions, and read at the same score each time. Counting each day as one
+    observation gave plus or minus two points on 1,190 days; neighbouring days
+    share nineteen twentieths of their outcome, and the honest range is about
+    two and a half times as wide. It still leaves out the choice of factors.
+    """
+    rng = np.random.default_rng(0)   # the same data must print the same range
+    values, outcome = past.to_numpy(), hit.reindex(past.index).astype(bool).to_numpy()
+    n = len(values)
+    read = []
+    for _ in range(draws):
+        starts = rng.integers(0, max(n - block, 0) + 1, -(-n // block))
+        rows = (starts[:, None] + np.arange(min(block, n))).ravel()[:n]
+        read.append(chance(score, calibration(pd.Series(values[rows]), pd.Series(outcome[rows]))))
+    low, high = np.percentile(read, [2.5, 97.5])
+    return float(low), float(high)
 
 
 def chance_walk_forward(scores: pd.Series, oos: pd.Series, hit: pd.Series,
@@ -650,8 +701,7 @@ def chance_walk_forward(scores: pd.Series, oos: pd.Series, hit: pd.Series,
     """
     curves = {}
     for year in range(oos.index[0].year + 1, scores.index[-1].year + 1):
-        past = oos[oos.index < f"{year}-01-01"].iloc[:-EVENT_DAYS].dropna()
-        past = past[hit.reindex(past.index).notna()]
+        past = curve_days(oos, hit, year)
         if len(past) < min_days:
             continue
         curves[year] = calibration(past, hit.reindex(past.index))
@@ -679,17 +729,56 @@ def stability(picks: dict[int, list[str]], names: list[str]) -> pd.DataFrame:
     return out.sort_values(["in_latest", "years_picked"], ascending=False)
 
 
-def write_atomic(path: Path, text: str) -> None:
-    """Write beside the target, then rename over it.
+def finished(frame: pd.DataFrame, now: pd.Timestamp) -> pd.DataFrame:
+    """Drop today's row until the session is over and its bars have settled.
 
-    A reader that opens score.csv while it is being rewritten otherwise gets
-    half a file, and a run killed mid-write leaves one permanently. os.replace
-    is atomic on the same filesystem, so the file is either the old one or the
-    new one and never a partial third thing.
+    Yahoo serves a bar for every ticker from the first minutes of trading, so
+    coverage alone does not catch it: on 2026-11-20 a refresh at 11:03 New York
+    time published 84.2 ELEVATED for a day that closed at 86.1 CRITICAL.
     """
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8", newline="")
-    os.replace(tmp, path)
+    today = now.normalize().tz_localize(None)
+    return frame[frame.index <= today] if now.hour >= DAILY_AT else frame[frame.index < today]
+
+
+def vanished(index: pd.Index, now: pd.Timestamp) -> list[pd.Timestamp]:
+    """Recently published sessions that a new run no longer has.
+
+    One missing print makes `whole` drop the session for every ticker. When it
+    happens a day later, a reading people have already seen disappears and
+    every "five sessions back" quietly becomes six (2026-12-22, one night).
+    A row for a session still in progress is not one of them: versions before
+    2026.12a wrote those, and dropping it is right.
+    """
+    if not SCORES.exists():
+        return []
+    old = pd.read_csv(SCORES, usecols=["date"], parse_dates=["date"])["date"]
+    due = finished(pd.DataFrame(index=pd.DatetimeIndex(old.tail(RECENT))), now)
+    return list(due.index.difference(index))
+
+
+def late_inputs(dates: dict[str, pd.Timestamp], sessions: pd.Index,
+                chosen: list[str]) -> list[str]:
+    """Inputs of today's factors that trail the reading by more than is normal."""
+    return [name for name, (prefix, allowed) in INPUTS.items()
+            if name in dates and any(c.startswith(prefix) for c in chosen)
+            and int((sessions > dates[name]).sum()) > allowed]
+
+
+def record(reading: dict) -> bool:
+    """Append a published reading, unless the last line for its day says the same."""
+    same = ("model_version", "mss", "chance_pct", "regime")
+    if LEDGER.exists():
+        with LEDGER.open(encoding="utf-8", newline="") as handle:
+            seen = [r for r in csv.DictReader(handle) if r["date"] == reading["date"]]
+        if seen and all(seen[-1][k] == str(reading[k]) for k in same):
+            return False
+    new = not LEDGER.exists()
+    with LEDGER.open("a", encoding="utf-8", newline="") as handle:
+        out = csv.DictWriter(handle, fieldnames=list(reading))
+        if new:
+            out.writeheader()
+        out.writerow(reading)
+    return True
 
 
 def describe(export: pd.DataFrame, curve: pd.DataFrame, ev: pd.DataFrame,
@@ -891,12 +980,19 @@ def build(a, live: bool = False) -> str | None:
     can call it again on a button press and get a genuinely fresh reading rather
     than a re-render of a stale one. None when there is no page to build.
     """
-    px, patched = closes(TICKERS, a.start)
-    if px.empty:
-        raise RuntimeError("no price data came back")
+    raw, patched = download(TICKERS, a.start)
+    # Yahoo answers an outage with empty columns, and CBOE or patches.csv then
+    # fill a few of them, so an empty frame is not what a failure looks like.
+    days = int(raw["^GSPC"].notna().sum()) if "^GSPC" in raw else 0
+    if days < MIN_TRAIN:
+        raise RuntimeError(f"the download brought {days} S&P 500 closes - nothing to score")
     if patched:
         print("filled from CBOE and patches.csv: "
               + ", ".join(f"{t} {n} days" for t, n in patched.items()))
+    now = market_now()
+    settled = finished(raw, now)
+    trading = len(settled) < len(raw)   # today's session is on screen but not over
+    px = whole(settled)
     # Auxiliary feeds may publish on dates when the equity market is closed.
     px = px.loc[px["^GSPC"].notna()]
     spx = px["^GSPC"]
@@ -921,6 +1017,7 @@ def build(a, live: bool = False) -> str | None:
         print("no debt.csv - running without the federal borrowing factors; "
               "build it with `python debt.py`", file=sys.stderr)
     ranked = candidates(px, br, pc, val, gov).apply(pct_rank, lookback=a.lookback)
+    gathered = {"breadth": br, "put_call": pc, "debt": gov, "valuation": val}
     # Rows with nothing in them are the rank warm-up; everything else stays,
     # complete or not - see walk_forward.
     hist = ranked.dropna(how="all")
@@ -1008,27 +1105,56 @@ def build(a, live: bool = False) -> str | None:
         "regime": res["regime"],
         "walk_forward": res.index.isin(oos.index),  # False = fitted era, weaker evidence
     })
-    csv = Path(__file__).with_name("score.csv")
-    write_atomic(csv, export.to_csv(index_label="date"))
-    write_atomic(Path(__file__).with_name("score_meta.json"),
-                 json.dumps(describe(export, curve, ev, res), indent=2))
-    print(f"wrote {csv} - {len(export)} days")
+    # Refuse rather than publish a history with a hole where a reading was.
+    for day in vanished(export.index, now):
+        names = ", ".join(holed(raw, day)) or "the whole feed"
+        raise RuntimeError(f"{day:%Y-%m-%d} is already published and this run lost it: no print "
+                           f"from {names}. Nothing was written. If the feed stays holed, add the "
+                           "close to patches.csv")
+
+    today = res.index[-1]
+    dates = {name: frame.index[frame.index <= today][-1] for name, frame in gathered.items()
+             if len(frame) and frame.index[0] <= today}
+    late = late_inputs(dates, px.index[px.index <= today], chosen)
+    low, high = chance_interval(float(last["MSS"]), curve_days(oos, hit, max(picks)), hit)
+    meta = describe(export, curve, ev, res) | {
+        "signal": bool(last["signal"]),
+        "chance_range": [round(low, 1), round(high, 1)],
+        "factors": chosen,
+        "missing_factors": missing,
+        "inputs": {name: f"{day:%Y-%m-%d}" for name, day in dates.items()},
+        # The Hebrew name rides along so that no reader keeps its own copy.
+        "late_inputs": [{"input": name, "label": INPUT_NAMES[name],
+                         "as_of": f"{dates[name]:%Y-%m-%d}"} for name in late],
+        # Januaries on which fewer than MIN_CHOSEN factors cleared the bar. No
+        # score exists for them, so no rate published here covers them.
+        "skipped_years": [y for y in range(min(picks), max(picks)) if y not in picks],
+        "evidence": [{"band": band, "days": int(row["days"]), "rate": round(float(row["rate"]), 1)}
+                     for band, row in ev.iterrows() if band != "all days"],
+    }
+    write_atomic(SCORES, export.to_csv(index_label="date"))
+    write_atomic(META, json.dumps(meta, indent=2))
+    print(f"wrote {SCORES} - {len(export)} days")
+    row = export.iloc[-1]
+    record({"date": f"{today:%Y-%m-%d}", "published_at": meta["computed_at"],
+            "model_version": MODEL_VERSION, "mss": row["percentile"],
+            "chance_pct": row["chance_pct"], "regime": row["regime"],
+            "signal": meta["signal"], "late_inputs": " ".join(late), "source": "run"})
+
+    notices = []
+    if trading:
+        notices.append(f"נתוני המסחר של היום עוד לא סופיים. הציון מחושב לפי הסגירה של {today:%d.%m.%Y}.")
+    if held_back:
+        notices.append("מוצג היום האחרון עם כיסוי נתונים מספיק.")
+    if late:
+        notices.append("נתונים שלא התעדכנו בזמן ונכנסו לציון: " + ", ".join(
+            f"{INPUT_NAMES[name]} (עד {dates[name]:%d.%m})" for name in late) + ".")
 
     if a.full:
         ctx = Path(__file__).with_name("alpha_context.json")
         alpha_ctx = json.loads(ctx.read_text(encoding="utf-8")) if ctx.exists() else None
         return board.render(res, chosen, ev, ev_all, fwd, stab, oos, len(picks), missing,
                             px, br, alpha_ctx, behind, FLAG)
-    # The long-history comparison rides along on every build, as asked: the
-    # same day measured against every similar-looking day since 2000. Import
-    # here, not at the top - since2000 imports from this module.
-    try:
-        import since2000
-        far = since2000.analogs()
-    except Exception as exc:
-        print(f"since-2000 comparison unavailable this run: {type(exc).__name__}",
-              file=sys.stderr)
-        far = None
     premarket_data = None
     try:
         import premarket as premarket_context
@@ -1044,9 +1170,19 @@ def build(a, live: bool = False) -> str | None:
     except Exception as exc:
         print(f"one-year context unavailable this run: {type(exc).__name__}", file=sys.stderr)
     return website.render(export, res, px, chosen, ev, version=MODEL_VERSION,
-                          live=live, notice=("מוצג היום האחרון עם כיסוי נתונים מספיק."
-                                            if held_back else None),
-                          premarket=premarket_data, yearly=yearly_data)
+                          live=live, notice=" ".join(notices) or None,
+                          premarket=premarket_data, yearly=yearly_data, quotes=raw,
+                          skipped=skipped_note(meta["skipped_years"], spx))
+
+
+def skipped_note(years: list[int], spx: pd.Series) -> str | None:
+    """One sentence on the years no score exists for, with what happened in them."""
+    if not years:
+        return None
+    hit = event_labels(spx)
+    hit = hit[hit.index.year.isin(years)].dropna().astype(bool)
+    return (f"השנים {', '.join(map(str, years))} אינן בטבלה: פחות מ־{MIN_CHOSEN} גורמים עברו בהן את "
+            f"תנאי הבחירה. ב־{hit.mean():.0%} מהימים בשנים האלה הגיעה נפילה כזו.")
 
 
 def reanalyse(a, state, note) -> None:
@@ -1062,7 +1198,7 @@ def reanalyse(a, state, note) -> None:
     note("Counting the S&P 500 members")
     try:
         frame = breadth.build(breadth.members(), breadth.START)
-        frame.to_csv(breadth.CSV)
+        save_feed(breadth.CSV, frame)
         note(f"Breadth rebuilt, {len(frame)} days")
     except Exception as exc:
         note(f"Breadth failed, keeping the cached file: {exc}")
@@ -1081,7 +1217,7 @@ def reanalyse(a, state, note) -> None:
     note("Refreshing federal debt")
     try:
         frame = debt.fetch()
-        frame.to_csv(debt.CSV, index_label="date")
+        save_feed(debt.CSV, frame)
         note(f"Debt: {len(frame)} rows to {frame.index[-1]:%Y-%m-%d}")
     except Exception as exc:
         note(f"Debt refresh failed, keeping the cached file: {exc}")
@@ -1127,6 +1263,14 @@ def due(now: pd.Timestamp, last: pd.Timestamp | None, hour: int = DAILY_AT) -> b
     return last is None or last < slot
 
 
+def retry_wait(fails: int) -> int:
+    """Seconds until the clock looks again: five minutes, doubling to an hour.
+
+    A failed run repeats every download and up to twenty Alpha Vantage calls.
+    """
+    return min(300 * 2 ** min(fails, 10), 3600)
+
+
 def market_now() -> pd.Timestamp:
     return pd.Timestamp.now(tz=MARKET_TZ)
 
@@ -1140,10 +1284,22 @@ def last_run() -> pd.Timestamp | None:
     """
     if not STAMP.exists():
         return None
-    ts = pd.Timestamp(STAMP.read_text(encoding="utf-8").strip())
+    try:
+        ts = pd.Timestamp(STAMP.read_text(encoding="utf-8").strip())
+    except ValueError:
+        ts = pd.NaT
+    if pd.isna(ts):   # empty or damaged: running once more is the cheap mistake
+        return None
     if ts.tz is None:
         ts = ts.tz_localize(datetime.now().astimezone().tzinfo)
     return ts.tz_convert(MARKET_TZ)
+
+
+def answers(port: int) -> bool:
+    """Is anyone serving this port on this machine right now?"""
+    with socket.socket() as probe:
+        probe.settimeout(0.4)
+        return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
 def serve(a, port: int) -> int:
@@ -1155,7 +1311,6 @@ def serve(a, port: int) -> int:
     and it holds the last good page so a failed rebuild leaves the previous
     reading on screen instead of a blank tab.
     """
-    import socket
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -1168,16 +1323,23 @@ def serve(a, port: int) -> int:
     # leftovers". Two servers then both believe they are serving, requests land
     # on whichever the OS picks, and each runs its own daily re-analysis over
     # the same files. Four of them were running here before this check existed.
-    with socket.socket() as probe:
-        probe.settimeout(0.4)
-        if probe.connect_ex(("127.0.0.1", port)) == 0:
-            print(f"something is already serving {url} - nothing to do", file=sys.stderr)
-            return 3  # serve.bat reads 3 as "stop", anything else as "restart me"
+    if answers(port):
+        print(f"something is already serving {url} - nothing to do", file=sys.stderr)
+        return 3  # serve.bat reads 3 as "stop", anything else as "restart me"
 
-    state = {"page": (website.cached_page(version=MODEL_VERSION)
-                       if getattr(a, "preview", False) else build(a, live=True)),
-             "built": pd.Timestamp.now()}
     job = {"running": False, "step": "", "log": [], "error": None, "done": 0}
+    # `built` is None until there is a real reading. A start without a network
+    # serves the saved prices and lets the clock try again; it used to exit, and
+    # launchd restarted it every thirty seconds into the same failure.
+    state = {"page": None, "built": None}
+    if not getattr(a, "preview", False):
+        try:
+            state.update(page=build(a, live=True), built=pd.Timestamp.now())
+        except Exception as exc:
+            job["error"] = str(exc)
+            print(f"no reading at start: {exc}", file=sys.stderr, flush=True)
+    if state["page"] is None:
+        state["page"] = website.cached_page(version=MODEL_VERSION)
     job_lock = threading.Lock()
 
     def note(message: str) -> None:
@@ -1189,7 +1351,7 @@ def serve(a, port: int) -> int:
         try:
             reanalyse(a, state, note)
             job["error"] = None
-            STAMP.write_text(market_now().isoformat(), encoding="utf-8")
+            write_atomic(STAMP, market_now().isoformat())
         except Exception as exc:
             job["error"] = str(exc)
             print(f"re-analysis failed: {exc}", file=sys.stderr, flush=True)
@@ -1206,14 +1368,19 @@ def serve(a, port: int) -> int:
         process doing the same work would race it for breadth.csv and split the
         day's 25 API calls between two runs that each think they have all of them.
         """
+        fails = 1 if job["error"] else 0
+        if fails:
+            time.sleep(300)
         while True:
             try:
-                if due(market_now(), last_run()) and job_lock.acquire(blocking=False):
+                owed = state["built"] is None or due(market_now(), last_run())
+                if owed and job_lock.acquire(blocking=False):
                     job.update(running=True, step="Daily re-analysis", log=[], error=None)
                     run_job()
+                    fails = fails + 1 if job["error"] else 0
             except Exception as exc:
                 print(f"clock: {exc}", file=sys.stderr, flush=True)
-            time.sleep(300)
+            time.sleep(retry_wait(fails))
 
     # Names are listed explicitly: comparing against the Host header would let in
     # a site that rebinds its DNS to this address.
@@ -1276,7 +1443,12 @@ def serve(a, port: int) -> int:
             pass
 
     class Server(ThreadingHTTPServer):
-        allow_reuse_address = False  # backstop for the race the probe cannot close
+        # Off on Windows, where it lets two servers share a live port. Elsewhere it
+        # only skips the half minute the kernel keeps a closed connection's port:
+        # without it a restart soon after somebody viewed the page could not bind,
+        # reported a server that was not there, and launchd left the page down
+        # (2026-11-07 twice, 2026-12-24).
+        allow_reuse_address = os.name != "nt"
         # Threaded on purpose: a browser holds its keep-alive socket open between
         # clicks, and a single-threaded server sits inside that idle connection
         # instead of accepting the next one - the page then hangs for everyone,
@@ -1287,7 +1459,7 @@ def serve(a, port: int) -> int:
         httpd = Server(("127.0.0.1", port), Handler)
     except OSError as exc:
         print(f"cannot bind port {port}: {exc}", file=sys.stderr)
-        return 3
+        return 3 if answers(port) else 1   # nobody there: a failure, so be restarted
 
     if not getattr(a, "preview", False):
         threading.Thread(target=clock, daemon=True).start()

@@ -10,6 +10,8 @@ allowed_hosts.txt
 dashboard*.html
 score.csv
 score_meta.json
+published.csv
+*.tmp
 *.log
 .last_analysis
 __pycache__/
@@ -41,3 +43,6 @@ motion-*/audio.py
 motion-*/fonts/
 motion-*/out/
 motion-*/stills/
+
+# Drawn from artifact/template.html by artifact/refresh.py, every night.
+artifact/page.html

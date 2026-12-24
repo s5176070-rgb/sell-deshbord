@@ -28,9 +28,11 @@ def render(export: pd.DataFrame | None = None, res: pd.DataFrame | None = None,
            px: pd.DataFrame | None = None, chosen: list[str] | None = None,
            ev: pd.DataFrame | None = None, *, version: str = "",
            live: bool = False, notice: str | None = None,
-           premarket: dict | None = None, yearly: dict | None = None) -> str:
+           premarket: dict | None = None, yearly: dict | None = None,
+           quotes: pd.DataFrame | None = None, skipped: str | None = None) -> str:
+    """`px` is what the model read; `quotes` may also hold a session still trading."""
     data: dict = {"version": version, "live": live, "notice": notice,
-                  "premarket": premarket, "yearly": yearly,
+                  "premarket": premarket, "yearly": yearly, "skipped": skipped,
                   "reading": None, "factors": [], "evidence": [], "markets": [],
                   "history": {"chance": [], "mss": [], "spx": []}}
     if export is not None and not export.empty and res is not None:
@@ -54,7 +56,8 @@ def render(export: pd.DataFrame | None = None, res: pd.DataFrame | None = None,
             data["history"]["spx"] = series(px["^GSPC"])
         for key, title in [("^GSPC", "S&P 500"), ("^VIX", "VIX"),
                            ("^TNX", "אג״ח ארה״ב ל־10 שנים"), ("^RUT", "Russell 2000")]:
-            values = px[key].dropna() if key in px else pd.Series(dtype=float)
+            source = px if quotes is None else quotes
+            values = source[key].dropna() if key in source else pd.Series(dtype=float)
             data["markets"].append({"key": key, "title": title,
                 "value": number(values.iloc[-1]) if len(values) else None,
                 "change": number((values.iloc[-1] / values.iloc[-2] - 1) * 100)

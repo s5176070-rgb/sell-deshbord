@@ -6,7 +6,9 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 [ -x .venv/bin/python ] || python3 -m venv .venv
-.venv/bin/pip install -q -r requirements.txt
+# The exact versions the readings here were made with. requirements.txt keeps the
+# open ranges, for CI and for other Pythons.
+.venv/bin/pip install -q -r requirements.lock
 chmod +x mac/serve.sh
 
 LABEL=com.yoni.market-stress

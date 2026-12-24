@@ -18,6 +18,8 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from cvs import write_atomic
+
 HERE = Path(__file__).parent
 CSV = HERE / "cboe_putcall.csv"
 URL = "https://cdn.cboe.com/data/us/options/market_statistics/daily/{date}_daily_options"
@@ -55,20 +57,25 @@ def gather(note=print) -> tuple[int, int]:
     today = pd.Timestamp.now(tz="America/New_York").normalize().tz_localize(None)
     sessions = pd.bdate_range(FIRST, today - pd.Timedelta(days=1))
     missing = sessions.difference(have)
-    rows, fetched = [], 0
+    rows, blank, fetched = [], [], 0
     for i, day in enumerate(missing):
         got = fetch_day(day)
         if got is not None:
             rows.append({"date": day, **got})
             fetched += 1
         elif day < today - pd.offsets.BDay(SETTLED_AFTER):
-            rows.append({"date": day, **{c: None for c in KEEP.values()}})
+            blank.append(day)
         if i and i % 250 == 0:
             note(f"CBOE put/call: {fetched} fetched, {len(missing) - i} to go")
+    # A 403 is a holiday only if CBOE has a file for some later day. With nothing
+    # later the source is down, and writing the day off would lose it for good.
+    answered = max([r["date"] for r in rows] + list(load().index), default=None)
+    rows += [{"date": day, **{c: None for c in KEEP.values()}}
+             for day in blank if answered is not None and day < answered]
     if rows:
         new = pd.DataFrame(rows).set_index("date")
         old = pd.read_csv(CSV, index_col=0, parse_dates=True) if CSV.exists() else None
-        pd.concat([old, new]).sort_index().to_csv(CSV, index_label="date")
+        write_atomic(CSV, pd.concat([old, new]).sort_index().to_csv(index_label="date"))
     return fetched, len(load())
 
 

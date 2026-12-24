@@ -13,9 +13,9 @@ score with the Market Stress Score, which holds 1.9x the base rate above 85
 walk-forward and reads drawdown risk rather than direction. The gauge here is
 decoration; that is now measured, not hypothetical.
 
-This module is NOT dead, and it is not kept for the score. Six files import
-its data layer - `closes`, `pct_rank`, `forward`, `patch`, `regimes`, `stale`
-and `HORIZONS` - and those are sound and well tested. Import from here freely.
+This module is NOT dead, and it is not kept for the score. Most files here import
+its data layer - `download`, `closes`, `save_feed`, `write_atomic`, `pct_rank`,
+`forward`, `patch`, `regimes`, `stale` and `HORIZONS` - and those are sound. Import from here freely.
 Build nothing new on the score itself.
 
 Deliberately not here yet: a data-quality layer, a second price source, a
@@ -32,13 +32,21 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import sys
+import tempfile
+import warnings
 import webbrowser
 from pathlib import Path
 
 import pandas as pd
 import requests
 import yfinance as yf
+
+# yfinance turns DeprecationWarning back on for itself when it is imported, so
+# neither PYTHONWARNINGS nor -W reaches it. Its pandas notices were 99.5% of a
+# 22 MB daily.log by 2026-12-24. This line has to come after the import.
+warnings.filterwarnings("ignore", message="The inplace keyword")
 
 TICKERS = ["^GSPC", "^VIX", "RSP", "SPY", "XLP", "XLU", "HYG", "LQD"]
 START = "2006-01-01"  # HYG lists mid-2007; earlier rows carry NaN and drop out.
@@ -54,12 +62,11 @@ WEIGHTS = {
 # Hysteresis: enter high, leave low, so 69.8/70.2/69.7 is one regime and not four.
 BANDS = [("CRITICAL", 85, 80), ("ELEVATED", 70, 65), ("WATCH", 45, 40)]
 HORIZONS = [5, 10, 20, 40]
-# CBOE publishes its own indices as a plain CSV, no key and no account. Only
-# ^VIX3M is listed: its closes match yfinance to a millionth over the 283 days
-# the two overlap, so splicing them is joining one series, not two. ^VIX is not
-# here on purpose - the same comparison puts it 2.61 apart at worst, so whatever
-# CBOE's VIX file holds, it is not the series yfinance serves. VVIX has no CLOSE
-# column at all. Verify before adding one.
+# CBOE publishes its own indices as a plain CSV, no key and no account. The two
+# sources are one series with a few bad prints between them. Measured 2026-12-24
+# over the full overlap, days more than 0.05 apart: ^VIX 12 of 9,312 (worst 2.61,
+# on 2026-02-06), ^VIX3M 7 of 4,343, ^VVIX 9 of 5,016. So filling a hole from
+# CBOE joins a series to itself. Verify the same way before adding a ticker.
 # The exchange that computes these indices publishes them itself, daily, with
 # no key and no cap - and unlike yfinance it does not stop for a month. Every
 # VIX-family ticker is listed, not only the one that has broken so far: the
@@ -70,8 +77,8 @@ CBOE = {t: _CBOE_INDEX.format(name) for t, name in
 BUCKETS = [(0, 45), (45, 70), (70, 85), (85, 101)]
 
 
-def closes(tickers: list[str], start: str) -> tuple[pd.DataFrame, dict[str, int]]:
-    """Adjusted daily closes, one column per ticker.
+def download(tickers: list[str], start: str) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Adjusted daily closes, one column per ticker, holes filled where a source has them.
 
     Rows survive if *any* ticker printed, not if all did. One feed running a
     month behind the rest - yfinance does this to ^VIX3M - would otherwise cut
@@ -90,8 +97,18 @@ def closes(tickers: list[str], start: str) -> tuple[pd.DataFrame, dict[str, int]
     # and the rows survive.
     frame, applied = cboe(frame)
     frame, from_file = patch(frame)
-    applied |= from_file
+    return frame, applied | from_file
 
+
+def holed(frame: pd.DataFrame, day: pd.Timestamp) -> list[str]:
+    """Which columns have no print on `day`. The names a patches.csv row would need."""
+    if day not in frame.index:
+        return []
+    return [t for t in frame.columns if pd.isna(frame.at[day, t])]
+
+
+def whole(frame: pd.DataFrame) -> pd.DataFrame:
+    """The sessions on which no column has a hole inside its own span."""
     # A gap *inside* a column's own span is a hole in the feed, and a rolling
     # window that swallows one returns nothing for the next sixty rows - which
     # is how one missing print silently blanks half a dashboard. A column that
@@ -108,7 +125,56 @@ def closes(tickers: list[str], start: str) -> tuple[pd.DataFrame, dict[str, int]
     # into the rolling windows to move the factor selection and shorten the
     # walk-forward by 974 days, with the top band inverting to 0.33x. The row
     # is the cheaper thing to lose. Fix a flaky feed in `patches.csv` instead.
-    return frame[ok.all(axis=1)], applied
+    return frame[ok.all(axis=1)]
+
+
+def closes(tickers: list[str], start: str) -> tuple[pd.DataFrame, dict[str, int]]:
+    """What the model reads: the download, without the sessions a feed left holed."""
+    frame, applied = download(tickers, start)
+    return whole(frame), applied
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write beside the target, then rename over it.
+
+    A reader that opens score.csv while it is being rewritten otherwise gets
+    half a file, and a run killed mid-write leaves one permanently. os.replace
+    is atomic on the same filesystem, so the file is either the old one or the
+    new one and never a partial third thing. The temporary name is unique: the
+    server and a hand-run check.py may write the same file at the same moment.
+    """
+    handle, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as out:
+            out.write(text)
+        os.chmod(tmp, 0o644)   # mkstemp makes it private to this user
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def save_feed(path: Path, frame: pd.DataFrame, recent: int = 30) -> None:
+    """Write a gathered feed over its cache, or refuse and leave the cache alone.
+
+    A source that is down often answers anyway: with nothing, with half the
+    rows, or with yesterday missing. On 2026-11-02 an empty breadth download
+    replaced thirty years of counts and the page moved a whole band. The start
+    of the series may move - today's index members decide it - so only the
+    recent end and the overall length are held against the cache.
+    """
+    if frame.empty:
+        raise RuntimeError(f"the download came back empty, {path.name} is unchanged")
+    if path.exists():
+        old = pd.read_csv(path, index_col=0, parse_dates=True)
+        lost = old.index[-recent:].difference(frame.index)
+        if len(lost):
+            raise RuntimeError(f"the download lacks {lost[-1]:%Y-%m-%d}, which is already in "
+                               f"{path.name}; the file is unchanged")
+        if len(frame) < 0.9 * len(old):
+            raise RuntimeError(f"the download has {len(frame)} rows against {len(old)} in "
+                               f"{path.name}; the file is unchanged")
+    write_atomic(path, frame.to_csv(index_label=frame.index.name or "date"))
 
 
 def cboe(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:

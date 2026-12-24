@@ -35,6 +35,8 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from cvs import save_feed
+
 CSV = Path(__file__).with_name("debt.csv")
 URL = ("https://api.fiscaldata.treasury.gov/services/api/fiscal_service"
        "/v2/accounting/od/debt_to_penny")
@@ -111,7 +113,11 @@ def main() -> int:
             return 1
     else:
         frame = fetch()
-        frame.to_csv(CSV, index_label="date")
+        try:
+            save_feed(CSV, frame)
+        except RuntimeError as exc:
+            print(exc, file=sys.stderr)
+            return 1
         print(f"wrote {CSV} - {len(frame)} rows, "
               f"{frame.index[0]:%Y-%m-%d} to {frame.index[-1]:%Y-%m-%d}")
     print((frame.tail(5) / 1e12).round(3).to_string() + "   (trillions)")

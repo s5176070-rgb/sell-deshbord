@@ -10,8 +10,9 @@ better than a coin. This measures both, and keeps them apart:
     calibration     when it says 20%, do 20% of those days fall (Brier, curve)
 
 Every number here is computed only on the walk-forward days, against the same
-event `stress.py` calibrated on, and always beside the same fixed-15.8%-every-
-day baseline. A Brier score alone means nothing; the comparison is the finding.
+event `stress.py` calibrated on, and always beside two rivals: the same chance
+every day, and VIX alone. A Brier score alone means nothing; the comparison is
+the finding, and a difference is one only when its range leaves out zero.
 
     python eval.py            # the tables
     python eval.py --offline  # skip the price download, if spx.csv is cached
@@ -26,11 +27,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from cvs import BANDS, closes
-from stress import START, event_labels
+from cvs import BANDS, closes, pct_rank
+from stress import START, chance_walk_forward, event_labels, finished, market_now
 
 HERE = Path(__file__).parent
-CACHE = HERE / "spx.csv"   # one column, so eval.py can be re-run without waiting
+CACHE = HERE / "spx.csv"   # the index and VIX, so eval.py can be re-run without waiting
 
 
 def hits(index: pd.Index, offline: bool) -> pd.Series:
@@ -38,9 +39,36 @@ def hits(index: pd.Index, offline: bool) -> pd.Series:
     if offline:
         spx = pd.read_csv(CACHE, index_col=0, parse_dates=True).iloc[:, 0]
     else:
-        spx = closes(["^GSPC"], START)[0]["^GSPC"].dropna()
-        spx.to_csv(CACHE, index_label="date", header=True)
+        frame = finished(closes(["^GSPC", "^VIX"], START)[0], market_now())[["^GSPC", "^VIX"]]
+        frame = frame.loc[frame["^GSPC"].notna()]
+        frame.to_csv(CACHE, index_label="date")
+        spx = frame["^GSPC"]
     return event_labels(spx).reindex(index)
+
+
+def vix_alone(days: pd.Index) -> pd.DataFrame | None:
+    """The simplest honest rival: where VIX sits in its own past year.
+
+    One input, no selection, read through the model's own calibration on the
+    model's own days. What thirty-odd factors add is whatever they do better
+    than this. None when the saved prices predate the VIX column.
+    """
+    saved = pd.read_csv(CACHE, index_col=0, parse_dates=True)
+    if "^VIX" not in saved:
+        return None
+    score = pct_rank(saved["^VIX"].ffill(limit=2), 252).reindex(days)
+    hit = event_labels(saved["^GSPC"]).reindex(days)
+    return pd.DataFrame({"score": score, "chance": chance_walk_forward(score, score, hit)[0] / 100})
+
+
+def spread(daily: pd.Series, block: int = 60, draws: int = 2000) -> tuple[float, float]:
+    """95% range of a mean over days, resampled in blocks of sixty sessions."""
+    values, n = daily.to_numpy(dtype=float), len(daily)
+    block = min(block, n)
+    starts = np.random.default_rng(0).integers(0, n - block + 1, (draws, -(-n // block)))
+    rows = (starts[:, :, None] + np.arange(block)).reshape(draws, -1)[:, :n]
+    low, high = np.percentile(values[rows].mean(axis=1), [2.5, 97.5])
+    return float(low), float(high)
 
 
 def brier(p: pd.Series, y: pd.Series) -> float:
@@ -152,6 +180,7 @@ def report(offline: bool = False, flag: float = 25.0) -> str:
     # Walk-forward only. The fitted era read off a curve that had seen its own
     # outcomes, and scoring the model there is scoring it on its answer sheet.
     df = df[df["walk_forward"].astype(bool)]
+    scored = df.index
     # And only the days that got a chance at all. Before the first curve with
     # MIN_CAL days behind it there is no forecast to score - see stress.py.
     df = df[df["chance_pct"].notna()]
@@ -168,6 +197,16 @@ def report(offline: bool = False, flag: float = 25.0) -> str:
     # violent stretch, and a baseline handed the wrong constant is not a bar.
     rate = float(y.mean())
     base = pd.Series(rate, index=p.index)
+    against = {f"the same {rate * 100:.1f}% every day": base}
+    rival = vix_alone(scored)
+    if rival is not None:
+        against["VIX alone"] = rival["chance"].reindex(p.index)
+    ahead = []
+    for name, q in against.items():
+        gain = (q - y) ** 2 - (p - y) ** 2
+        low, high = spread(gain)
+        ahead.append(f"{name:26} brier {brier(q, y):.4f}   model better by {gain.mean():+.4f}, "
+                     f"95% {low:+.4f} to {high:+.4f}" + ("" if low > 0 or high < 0 else "   not distinguishable"))
 
     out = [f"calibrated walk-forward {df.index[0]:%Y-%m-%d} to {df.index[-1]:%Y-%m-%d}, "
            f"{len(df)} days, {int(y.sum())} of them followed by the event",
@@ -179,6 +218,9 @@ def report(offline: bool = False, flag: float = 25.0) -> str:
            f"lower is better",
            reliability(p, y).to_string(),
            "",
+           "-- against the rivals, on the same days --",
+           *ahead,
+           "",
            "-- discrimination: does a higher reading come first --",
            # Two AUCs, because they answer different questions and here they
            # disagree. The MSS is one scale for the whole history. chance_pct
@@ -189,7 +231,9 @@ def report(offline: bool = False, flag: float = 25.0) -> str:
            # walk-forward design, not a fault in the factors.
            f"auc on MSS        {auc(df['percentile'], y):.3f}   one scale, whole history",
            f"auc on chance_pct {auc(p, y):.3f}   pooled across curves",
-           "0.5 is a coin, and neither line says anything about the levels above",
+           *([f"auc on VIX alone  {auc(rival['score'].reindex(p.index), y):.3f}   its place in its own year"]
+             if rival is not None else []),
+           "0.5 is a coin, and no line here says anything about the levels above",
            "",
            "-- per regime --",
            by_regime(df, y).to_string(),
@@ -219,6 +263,12 @@ def selftest() -> None:
     e = errors(pd.DataFrame({"chance_pct": perfect * 100,
                              "regime": "NORMAL"}, index=idx), y, flag=50)
     assert e["precision"] == 1.0 and e["recall"] == 1.0 and e["false_positives"] == 0
+    # A range on a constant is that constant; long runs widen it past what the
+    # same days would give if each stood alone.
+    assert all(abs(edge - 0.3) < 1e-9 for edge in spread(pd.Series(0.3, index=idx)))
+    runs = pd.Series(np.repeat([0.0, 1.0] * 20, 50))
+    wide, naive = spread(runs), spread(runs, block=1)
+    assert wide[1] - wide[0] > 3 * (naive[1] - naive[0]), (wide, naive)
     print("eval selftest ok")
 
 
