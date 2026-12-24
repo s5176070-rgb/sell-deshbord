@@ -32,9 +32,11 @@ python test_check.py
 python -m unittest test_stress_logic
 python -m unittest test_website
 python -m unittest test_guards
+python -m unittest test_leaks
 ```
 
-CI (`.github/workflows/selftests.yml`) runs all of them on 3.11 and 3.12.
+CI (`.github/workflows/selftests.yml`) runs all of them, and the `--selftest` of
+every data builder, on 3.11, 3.12 and 3.15.
 
 ## Layout
 
