@@ -230,6 +230,15 @@ class FeedTests(Scratch):
         # And the evening it is scored, before CBOE has posted the day, it reads the same.
         self.assertEqual(stress.candidates(px, pc=ratio.iloc[:-1])["puts_heavy"].iloc[-1], 398.0)
 
+    def test_a_gap_in_the_put_call_ratio_is_not_filled_from_later_days(self) -> None:
+        idx = pd.bdate_range("2024-01-01", periods=400)
+        px = pd.DataFrame({t: 100.0 + np.arange(400) % 7 for t in stress.TICKERS}, index=idx)
+        ratio = pd.Series(np.arange(400.0), index=idx).drop(idx[200:207])
+        # The last ratio before the gap stands for five sessions, and then there is none.
+        # The first one after it, 207.0, is read a session later like any other.
+        got = stress.candidates(px, pc=ratio)["puts_heavy"].iloc[200:209]
+        np.testing.assert_array_equal(got, [199.0] * 6 + [np.nan] * 2 + [207.0])
+
 
 class ServiceTests(Scratch):
     def test_a_damaged_stamp_means_run_again(self) -> None:
