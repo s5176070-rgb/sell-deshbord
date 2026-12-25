@@ -40,13 +40,15 @@ def load() -> pd.DataFrame:
 
 
 def fetch_day(date: pd.Timestamp) -> dict | None:
-    """One session's ratios, or None when CBOE has no file for that date."""
+    """One session's ratios, or None when CBOE has no file, or an empty one, for that date."""
     reply = requests.get(URL.format(date=date.date()), timeout=20,
                          headers={"User-Agent": "market-stress"})
     if reply.status_code in (403, 404):
         return None
     reply.raise_for_status()
     got = {r["name"]: float(r["value"]) for r in reply.json().get("ratios", [])}
+    if "TOTAL PUT/CALL RATIO" not in got:   # stored, it would read as a holiday for good
+        return None
     return {col: got.get(name) for name, col in KEEP.items()}
 
 

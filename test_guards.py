@@ -9,9 +9,12 @@ import http.client
 import http.server
 import json
 import re
+import socket
+import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -202,6 +205,59 @@ class FeedTests(Scratch):
         stored = pd.read_csv(pcr.CSV, index_col=0, parse_dates=True)
         self.assertTrue(stored.loc[day].isna().all(), "one blank day among files is a holiday")
 
+    def test_breadth_is_counted_on_finished_sessions_only(self) -> None:
+        idx = pd.bdate_range(end="2026-12-23", periods=300)
+        px = pd.DataFrame({("Close", f"T{i}"): 100.0 + np.arange(300) for i in range(310)}, index=idx)
+        self.swap(breadth.yf, "download", lambda *a, **k: px)
+        for hour, last in ((11, "2026-12-22"), (17, "2026-12-23")):
+            self.swap(breadth, "market_now", lambda: pd.Timestamp(f"2026-12-23 {hour}:05", tz=NY))
+            self.assertEqual(f"{breadth.build([], '').index[-1]:%Y-%m-%d}", last)
+
+    def test_the_opening_history_takes_no_unfinished_day_and_no_short_answer(self) -> None:
+        self.swap(premarket, "CACHE", self.tmp / "ohlc.csv")
+        idx = pd.bdate_range(end="2026-12-23", periods=300, name="date")
+        px = pd.DataFrame({"Open": 100.0, "Close": 101.0}, index=idx)
+        import yfinance
+        self.swap(yfinance, "download", lambda *a, **k: px)
+        self.swap(premarket, "market_now", lambda: pd.Timestamp("2026-12-23 11:00", tz=NY))
+        self.assertEqual(premarket.ohlc(offline=False).index[-1], pd.Timestamp("2026-12-22"))
+        self.assertEqual(premarket.ohlc(offline=True).index[-1], pd.Timestamp("2026-12-22"))
+        before = premarket.CACHE.read_bytes()
+        px = px.iloc[-3:]
+        with self.assertRaises(RuntimeError):
+            premarket.ohlc(offline=False)
+        self.assertEqual(premarket.CACHE.read_bytes(), before)
+
+    def test_a_missing_history_file_is_an_error_the_server_can_catch(self) -> None:
+        # SystemExit is not an Exception: it ended the daily clock without a word.
+        self.swap(premarket, "CACHE", self.tmp / "absent.csv")
+        with self.assertRaises(RuntimeError):
+            premarket.ohlc(offline=True)
+        self.swap(sys, "argv", ["premarket.py", "--offline"])
+        self.assertEqual(quiet(premarket.main), 1)
+
+    def test_an_empty_put_call_file_is_asked_for_again(self) -> None:
+        self.swap(pcr, "CSV", self.tmp / "pcr.csv")
+        self.swap(pcr, "FIRST", str((pd.Timestamp.now() - pd.offsets.BDay(3)).date()))
+        ratios: list = []
+        reply = SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"ratios": ratios})
+        self.swap(pcr.requests, "get", lambda *a, **k: reply)
+        self.assertEqual(pcr.gather(note=lambda m: None)[0], 0, "a file without the ratio was stored as a day")
+        ratios.append({"name": "TOTAL PUT/CALL RATIO", "value": "0.9"})
+        self.assertGreater(pcr.gather(note=lambda m: None)[0], 0)
+
+    def test_a_short_workbook_does_not_replace_the_pe_history(self) -> None:
+        self.swap(valuation, "CSV", self.tmp / "valuation.csv")
+        months = pd.date_range("2000-01-01", periods=300, freq="MS", name="date")
+        good = pd.DataFrame({"pe": 20.0}, index=months)
+        self.swap(valuation, "fetch", lambda: good)
+        self.swap(sys, "argv", ["valuation.py"])
+        self.assertEqual(quiet(valuation.main), 0)
+        before = valuation.CSV.read_bytes()
+        good = good.iloc[-40:]
+        self.assertEqual(quiet(valuation.main), 1)
+        self.assertEqual(valuation.CSV.read_bytes(), before)
+
     def test_the_reading_uses_the_put_call_ratio_it_could_have_had(self) -> None:
         idx = pd.bdate_range("2024-01-01", periods=400)
         px = pd.DataFrame({t: 100.0 + np.arange(400) % 7 for t in stress.TICKERS}, index=idx)
@@ -271,6 +327,56 @@ class ServiceTests(Scratch):
         replies = iter([False, True])         # free at the probe, taken by the time of the bind
         self.swap(stress, "answers", lambda port: next(replies))
         self.assertEqual(quiet(stress.serve, a, 0), 3)
+
+    def test_a_reader_who_leaves_is_not_a_failed_refresh(self) -> None:
+        ready, building, go, servers = threading.Event(), threading.Event(), threading.Event(), []
+
+        class TestServer(http.server.ThreadingHTTPServer):
+            def serve_forever(self, poll_interval: float = 0.05) -> None:
+                servers.append(self)
+                ready.set()
+                super().serve_forever(poll_interval)
+
+        def build(a, live=False):
+            building.set()
+            go.wait(5)
+            return "new page"
+
+        self.swap(http.server, "ThreadingHTTPServer", TestServer)
+        self.swap(website, "cached_page", lambda **k: "old page")
+        self.swap(stress, "build", build)
+        worker = threading.Thread(target=quiet, daemon=True,
+                                  args=(stress.serve, SimpleNamespace(preview=True, no_open=True), 0))
+        worker.start()
+        self.assertTrue(ready.wait(5))
+        port = servers[0].server_port
+
+        def get(route: str) -> bytes:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", route)
+            return conn.getresponse().read()
+
+        try:
+            before = json.loads(get("/status"))
+            with socket.create_connection(("127.0.0.1", port)) as phone:
+                phone.sendall(b"POST /refresh HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n")
+                self.assertTrue(building.wait(5))
+                # Reset instead of a polite close, so the reply has nowhere to go.
+                phone.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            go.set()
+            for _ in range(100):
+                after = json.loads(get("/status"))
+                if after["done"]:
+                    break
+                time.sleep(.05)
+            self.assertEqual((after["done"], after["error"], after["running"]), (1, None, False))
+            self.assertEqual(get("/"), b"new page")
+            self.assertNotEqual(after["built"], before["built"], "an open tab cannot tell it is old")
+        finally:
+            go.set()
+            servers[0].shutdown()
+            servers[0].server_close()
+            worker.join(5)
 
     def test_a_start_without_data_serves_the_saved_prices_and_says_so(self) -> None:
         ready, servers = threading.Event(), []

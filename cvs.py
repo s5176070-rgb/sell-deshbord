@@ -75,6 +75,11 @@ _CBOE_INDEX = "https://cdn.cboe.com/api/global/us_indices/daily_prices/{}_Histor
 CBOE = {t: _CBOE_INDEX.format(name) for t, name in
         [("^VIX", "VIX"), ("^VIX3M", "VIX3M"), ("^VVIX", "VVIX")]}
 BUCKETS = [(0, 45), (45, 70), (70, 85), (85, 101)]
+MARKET_TZ = "America/New_York"
+# An hour after the 16:00 New York close, so the tape has settled before the
+# day is scored. Held in exchange time, not local time: the machine can be in
+# any zone and move between them, but the close does not.
+DAILY_AT = 17
 
 
 def download(tickers: list[str], start: str) -> tuple[pd.DataFrame, dict[str, int]]:
@@ -132,6 +137,21 @@ def closes(tickers: list[str], start: str) -> tuple[pd.DataFrame, dict[str, int]
     """What the model reads: the download, without the sessions a feed left holed."""
     frame, applied = download(tickers, start)
     return whole(frame), applied
+
+
+def finished(frame: pd.DataFrame, now: pd.Timestamp) -> pd.DataFrame:
+    """Drop today's row until the session is over and its bars have settled.
+
+    Yahoo serves a bar for every ticker from the first minutes of trading, so
+    coverage alone does not catch it: on 2026-11-20 a refresh at 11:03 New York
+    time published 84.2 ELEVATED for a day that closed at 86.1 CRITICAL.
+    """
+    today = now.normalize().tz_localize(None)
+    return frame[frame.index <= today] if now.hour >= DAILY_AT else frame[frame.index < today]
+
+
+def market_now() -> pd.Timestamp:
+    return pd.Timestamp.now(tz=MARKET_TZ)
 
 
 def write_atomic(path: Path, text: str) -> None:

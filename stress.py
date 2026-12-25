@@ -50,8 +50,8 @@ import pcr
 import valuation
 import website
 from cvs import BANDS as cvs_bands
-from cvs import (download, forward, holed, pct_rank, regimes, save_feed, stale, whole,
-                 write_atomic)
+from cvs import (DAILY_AT, MARKET_TZ, download, finished, forward, holed, market_now, pct_rank,
+                 regimes, save_feed, stale, whole, write_atomic)
 
 TICKERS = ["^GSPC", "^VIX", "^VIX3M", "^VVIX", "RSP", "SPY", "XLY", "XLP", "XLU", "HYG",
            "LQD", "TLT", "^TNX", "^IRX", "^TYX",
@@ -95,13 +95,6 @@ MIN_CHOSEN = 8
 # last date forward, and the score then averages whatever handful of factors
 # happens to have a value - a different measurement wearing the same name.
 MIN_COVERAGE = 0.75
-# The hour the served dashboard re-analyses itself. Morning, so the previous US
-# session has closed and its daily bars are final.
-MARKET_TZ = "America/New_York"
-# An hour after the 16:00 New York close, so the tape has settled before the
-# day is scored. Held in exchange time, not local time: the machine can be in
-# any zone and move between them, but the close does not.
-DAILY_AT = 17
 STAMP = Path(__file__).with_name(".last_analysis")
 SCORES = Path(__file__).with_name("score.csv")
 META = Path(__file__).with_name("score_meta.json")
@@ -731,17 +724,6 @@ def stability(picks: dict[int, list[str]], names: list[str]) -> pd.DataFrame:
     return out.sort_values(["in_latest", "years_picked"], ascending=False)
 
 
-def finished(frame: pd.DataFrame, now: pd.Timestamp) -> pd.DataFrame:
-    """Drop today's row until the session is over and its bars have settled.
-
-    Yahoo serves a bar for every ticker from the first minutes of trading, so
-    coverage alone does not catch it: on 2026-11-20 a refresh at 11:03 New York
-    time published 84.2 ELEVATED for a day that closed at 86.1 CRITICAL.
-    """
-    today = now.normalize().tz_localize(None)
-    return frame[frame.index <= today] if now.hour >= DAILY_AT else frame[frame.index < today]
-
-
 def vanished(index: pd.Index, now: pd.Timestamp) -> list[pd.Timestamp]:
     """Recently published sessions that a new run no longer has.
 
@@ -1259,10 +1241,6 @@ def retry_wait(fails: int) -> int:
     return min(300 * 2 ** min(fails, 10), 3600)
 
 
-def market_now() -> pd.Timestamp:
-    return pd.Timestamp.now(tz=MARKET_TZ)
-
-
 def last_run() -> pd.Timestamp | None:
     """When the daily job last finished, in exchange time.
 
@@ -1380,14 +1358,18 @@ def serve(a, port: int) -> int:
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass   # the reader closed the tab; nothing here failed
 
         def do_GET(self):
             if self.path.startswith("/status"):
                 self._send(200, json.dumps({
                     "running": job["running"], "step": job["step"],
                     "log": job["log"][-6:], "error": job["error"], "done": job["done"],
+                    "built": str(state["built"]),   # an open tab compares it and reloads
                 }).encode("utf-8"), "application/json")
                 return
             self._send(200, state["page"].encode("utf-8"))
@@ -1418,14 +1400,15 @@ def serve(a, port: int) -> int:
             try:
                 state["page"] = build(a, live=True)
                 state["built"] = pd.Timestamp.now()
-                self._send(200, b"ok", "text/plain")
+                reply = 200, b"ok"
             except Exception as exc:  # the page stays on the last good reading
                 job["error"] = str(exc)
                 print(f"refresh failed: {exc}", file=sys.stderr)
-                self._send(500, str(exc).encode("utf-8"), "text/plain")
+                reply = 500, str(exc).encode("utf-8")
             finally:
                 job.update(running=False, step="", done=job["done"] + 1)
                 job_lock.release()
+            self._send(*reply, "text/plain")
 
         def log_message(self, *args):  # one line per refresh is enough
             pass

@@ -42,9 +42,9 @@ HEAD = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
 def fetch() -> pd.Series:
     """The published year, one value per session, oldest first.
 
-    The live intraday reading is dropped: it carries a wall-clock timestamp
-    rather than a midnight one, and keeping it would put two rows on today -
-    one of them a partial session that gets revised at the close.
+    The live reading comes last and carries a wall-clock timestamp. It takes the
+    place of today's row rather than adding a second one, so a value read during
+    the session stands until the next run writes the close over it.
     """
     reply = requests.get(URL, timeout=30, headers=HEAD)
     reply.raise_for_status()

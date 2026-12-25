@@ -37,6 +37,8 @@ import numpy as np
 import pandas as pd
 import requests
 
+from cvs import save_feed
+
 CSV = Path(__file__).with_name("valuation.csv")
 PAGE = "https://shillerdata.com/"
 # The download link carries a per-upload GUID, so it is read off the page on
@@ -187,7 +189,11 @@ def main() -> int:
         return 0
 
     frame = fetch()
-    frame.to_csv(CSV)
+    try:
+        save_feed(CSV, frame)
+    except RuntimeError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     print(f"wrote {CSV} - {len(frame)} months, {frame.index[0]:%Y-%m-%d} to {frame.index[-1]:%Y-%m-%d}")
     print(frame.tail(3).to_string())
     return 0

@@ -40,7 +40,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from cvs import save_feed
+from cvs import finished, market_now, save_feed
 
 CSV = Path(__file__).with_name("breadth.csv")
 WIKI = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
@@ -81,7 +81,9 @@ def build(tickers: list[str], start: str) -> pd.DataFrame:
     raw = yf.download(tickers, start=start, auto_adjust=True, progress=False,
                       group_by="column", threads=True)
     px = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw[["Close"]]
-    return usable(shares(px.dropna(axis=1, how="all")))
+    # A count taken while the market is open would stand in the cache as that day's,
+    # and pass for it if the evening download failed.
+    return usable(shares(finished(px.dropna(axis=1, how="all"), market_now())))
 
 
 def shares(px: pd.DataFrame) -> pd.DataFrame:

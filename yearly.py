@@ -27,6 +27,7 @@ from pathlib import Path
 import pandas as pd
 
 import valuation
+from cvs import write_atomic
 
 JSON = Path(__file__).with_name("yearly.json")
 HORIZON = 252          # sessions ahead, about one year
@@ -98,7 +99,7 @@ def snapshot() -> dict:
         raise RuntimeError(f"only {len(px)} S&P 500 closes since {PRICES_FROM}")
     val = valuation.fetch(latest=px)
     out = compute(val["pe"], px)
-    JSON.write_text(json.dumps(out, indent=1), encoding="utf-8")
+    write_atomic(JSON, json.dumps(out, indent=1))
     return out
 
 

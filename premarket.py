@@ -30,6 +30,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from cvs import finished, market_now, save_feed
 from stress import START, event_labels
 
 HERE = Path(__file__).parent
@@ -55,16 +56,16 @@ def ohlc(offline: bool) -> pd.DataFrame:
     """Daily open and close for the index, cached beside the other CSVs."""
     if offline:
         if not CACHE.exists():
-            sys.exit(f"אין קובץ שמור: {CACHE.name}. הריצו בלי --offline פעם אחת.")
+            raise RuntimeError(f"אין קובץ שמור: {CACHE.name}. הריצו בלי --offline פעם אחת.")
         return pd.read_csv(CACHE, index_col=0, parse_dates=True)
     import yfinance as yf
     raw = yf.download("^GSPC", start=START, auto_adjust=False, progress=False)
     if raw.empty:
-        sys.exit("הורדת ^GSPC נכשלה.")
+        raise RuntimeError("הורדת ^GSPC נכשלה.")
     if isinstance(raw.columns, pd.MultiIndex):
         raw = raw.xs("^GSPC", axis=1, level=1)
-    df = raw[["Open", "Close"]].dropna()
-    df.to_csv(CACHE, index_label="date")
+    df = finished(raw[["Open", "Close"]].dropna(), market_now()).rename_axis("date")
+    save_feed(CACHE, df)
     return df
 
 
@@ -256,7 +257,11 @@ def main() -> int:
     if a.selftest:
         selftest()
         return 0
-    report(a.offline)
+    try:
+        report(a.offline)
+    except RuntimeError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     return 0
 
 
