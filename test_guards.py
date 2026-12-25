@@ -21,9 +21,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
-import requests
 
-import alpha
 import breadth
 import cvs
 import eval as evaluation
@@ -79,7 +77,6 @@ class BuildTests(Scratch):
         self.swap(stress, "MIN_CAL", 500)
         self.swap(breadth, "load", lambda: self.breadth)
         self.swap(pcr, "load", lambda: pd.DataFrame({"total": pd.Series(dtype=float)}))
-        self.swap(alpha, "load", lambda: pd.DataFrame({"full_chain": pd.Series(dtype=float)}))
         self.swap(valuation, "load", pd.DataFrame)
         self.swap(stress.debt, "load", pd.DataFrame)
         for module in (premarket, yearly):
@@ -183,7 +180,6 @@ class FeedTests(Scratch):
         cvs.save_feed(breadth.CSV, self.feed())
         self.swap(breadth, "members", lambda: [])
         self.swap(breadth, "build", lambda tickers, start: pd.DataFrame({"v": []}))
-        self.swap(alpha, "api_key", lambda: None)
         self.swap(stress.debt, "fetch", lambda: (_ for _ in ()).throw(RuntimeError("off")))
         self.swap(pcr, "gather", lambda note=None: (0, 0))
         self.swap(fear, "gather", lambda: (0, 0))
@@ -192,21 +188,6 @@ class FeedTests(Scratch):
         stress.reanalyse(None, {}, said.append)
         self.assertEqual(len(pd.read_csv(breadth.CSV)), 200)
         self.assertTrue(any("keeping the cached file" in line for line in said), said)
-
-    def test_no_error_carries_the_key(self) -> None:
-        refused = requests.Response()
-        refused.status_code, refused.reason = 503, "Service Unavailable"
-        refused.url = "https://www.alphavantage.co/query?function=X&apikey=SECRET123"
-
-        def dead(url, params=None, timeout=None):
-            raise requests.ConnectionError(requests.Request("GET", url, params=params).prepare().url)
-
-        for reply in (dead, lambda *a, **k: refused):
-            with patch.object(alpha.requests, "get", reply), self.assertRaises(RuntimeError) as caught:
-                alpha.get("SECRET123", function="X")
-            self.assertNotIn("SECRET123", str(caught.exception))
-            self.assertIsNone(caught.exception.__cause__)
-            self.assertTrue(caught.exception.__suppress_context__, "the traceback would print the URL")
 
     def test_an_outage_is_not_written_down_as_holidays(self) -> None:
         self.swap(pcr, "CSV", self.tmp / "pcr.csv")

@@ -25,7 +25,7 @@ Run from the repository root, after check.py has written today's row:
     python check.py
     python artifact/refresh.py
 
-Safe to run twice. serve.py runs both for the button on the page.
+Safe to run twice.
 """
 import csv
 import json

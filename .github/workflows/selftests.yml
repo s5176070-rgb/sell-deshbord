@@ -49,7 +49,6 @@ jobs:
       - run: python -m unittest test_guards
       - run: python test_check.py
       - run: python eval.py --selftest
-      - run: python alpha.py --selftest
       - run: python breadth.py --selftest
       - run: python valuation.py --selftest
       - run: python debt.py --selftest

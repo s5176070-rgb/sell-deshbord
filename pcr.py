@@ -1,11 +1,8 @@
 """CBOE's own put/call ratios, one JSON file per session, no key and no cap.
 
-alpha.py builds the SPY-chain ratio at twenty-five days a year of free-tier
-calls; at that pace the series needs another month before stress.py may rank
-it. CBOE publishes the whole market's ratios every evening at a public URL that
+CBOE publishes the whole market's ratios every evening at a public URL that
 answers as fast as it is asked, back to December 2019. This gathers what is
-missing into `cboe_putcall.csv` and stress.py reads the total ratio from here
-first, falling back to the Alpha Vantage file only while this one is short.
+missing into `cboe_putcall.csv`, and stress.py reads the total ratio from here.
 
     python pcr.py            # fetch every missing session
     python pcr.py --selftest
@@ -30,6 +27,9 @@ KEEP = {"TOTAL PUT/CALL RATIO": "total", "EQUITY PUT/CALL RATIO": "equity",
 # holiday. Only the old ones are written down (as an empty row) so they are
 # not asked for again every evening.
 SETTLED_AFTER = 5  # business days
+# Below this many rows the series cannot be ranked against a trailing year, so
+# stress.py must not use it. One year of trading days plus a working margin.
+NEED_ROWS = 300
 
 
 def load() -> pd.DataFrame:

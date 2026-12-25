@@ -94,7 +94,7 @@ launchctl bootout gui/$(id -u)/com.yoni.market-stress          # עצירה עד
 | `check.py` | מדפיס את הקריאה. לא מחשב דבר |
 | `website.py`, `web/` | הדף החי |
 | `artifact/` | הדף לשיתוף. `template.html` הוא העיצוב, `refresh.py` ממלא אותו מהנתונים |
-| `breadth.py`, `pcr.py`, `debt.py`, `fear.py`, `valuation.py`, `alpha.py` | איסוף הנתונים |
+| `breadth.py`, `pcr.py`, `debt.py`, `fear.py`, `valuation.py` | איסוף הנתונים |
 | `premarket.py`, `yearly.py` | הקשר לצד הציון, אף פעם לא בתוכו |
 | `board.py` | דף הראיות הישן |
 | `bench_new.py`, `plan_checks.py`, `since2000.py` | בדיקות חד-פעמיות, נשמרות כתיעוד |
@@ -148,5 +148,4 @@ launchctl bootout gui/$(id -u)/com.yoni.market-stress          # עצירה עד
 
 ## מפתח
 
-רק `alpha.py` צריך מפתח (Alpha Vantage, ב-`.env`; ראו `.env.example`). הוא אוסף יחס
-put/call של SPY כגיבוי. הציון משתמש ביחס של CBOE, שמגיע בלי מפתח. `.env` לא נכנס ל-git.
+אין צורך במפתח: כל המקורות פתוחים.

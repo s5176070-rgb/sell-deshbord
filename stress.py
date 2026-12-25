@@ -42,7 +42,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-import alpha
 import board
 import breadth
 import debt
@@ -327,8 +326,8 @@ def candidates(px: pd.DataFrame, br: pd.DataFrame | None = None,
             nl = br["s5nl"].reindex(px.index).ffill(limit=5)
             c["breadth_nhnl"] = -(nh - nl)
 
-    if pc is not None and len(pc) >= alpha.NEED_ROWS:
-        # Options positioning, and it only gets here once alpha.py has gathered
+    if pc is not None and len(pc) >= pcr.NEED_ROWS:
+        # Options positioning, and it only gets here once pcr.py has gathered
         # enough days to rank against a trailing year. Below that the gate in
         # main() keeps it out entirely - an untested factor stays out of the
         # score no matter how good the reasoning behind it sounds.
@@ -1006,13 +1005,9 @@ def build(a, live: bool = False) -> str | None:
     if br.empty:
         print("no breadth.csv - running without the constituent factors; "
               "build it with `python breadth.py`", file=sys.stderr)
-    # CBOE's whole-market ratio (pcr.py) is the series with history; the SPY
-    # chain from Alpha Vantage stands in only while the CBOE file is still short.
     pc = pcr.load()["total"]
-    if len(pc) < alpha.NEED_ROWS:
-        pc = alpha.load()["full_chain"]
-    if 0 < len(pc) < alpha.NEED_ROWS:
-        print(f"put/call history is {len(pc)} rows, needs {alpha.NEED_ROWS} "
+    if len(pc) < pcr.NEED_ROWS:
+        print(f"put/call history is {len(pc)} rows, needs {pcr.NEED_ROWS} "
               f"before it can be ranked - left out of the score", file=sys.stderr)
     val = valuation.load()
     if val.empty:
@@ -1157,10 +1152,8 @@ def build(a, live: bool = False) -> str | None:
             f"{INPUT_NAMES[name]} (עד {dates[name]:%d.%m})" for name in late) + ".")
 
     if a.full:
-        ctx = Path(__file__).with_name("alpha_context.json")
-        alpha_ctx = json.loads(ctx.read_text(encoding="utf-8")) if ctx.exists() else None
         return board.render(res, chosen, ev, ev_all, fwd, stab, oos, len(picks), missing,
-                            px, br, alpha_ctx, behind, FLAG)
+                            px, br, behind, FLAG)
     premarket_data = None
     try:
         import premarket as premarket_context
@@ -1195,8 +1188,8 @@ def reanalyse(a, state, note) -> None:
     """Rebuild every input from source, then rescore. Minutes, not seconds.
 
     Refresh re-reads prices; this re-derives the things prices alone cannot
-    give: breadth counted from all five hundred members, and whatever put/call
-    history the day's API budget allows. Each stage is reported as it starts and
+    give: breadth counted from all five hundred members, and the put/call ratios
+    CBOE has posted since. Each stage is reported as it starts and
     each one is allowed to fail on its own - a breadth download that times out
     should not cost the score a rescore it could still have done, so the run
     carries on with the cached breadth and says so.
@@ -1209,17 +1202,6 @@ def reanalyse(a, state, note) -> None:
     except Exception as exc:
         note(f"Breadth failed, keeping the cached file: {exc}")
 
-    key = alpha.api_key()
-    if not key:
-        note("No Alpha Vantage key, skipping options")
-    else:
-        note("Gathering options history")
-        try:
-            fetched, stored = alpha.gather(key, note=note)
-            note(f"Options: {fetched} new, {stored} of {alpha.NEED_ROWS} rows")
-        except Exception as exc:
-            note(f"Options failed: {exc}")
-
     note("Refreshing federal debt")
     try:
         frame = debt.fetch()
@@ -1231,7 +1213,7 @@ def reanalyse(a, state, note) -> None:
     note("Gathering CBOE put/call")
     try:
         fetched, stored = pcr.gather(note=note)
-        note(f"CBOE put/call: {fetched} new, {stored} of {alpha.NEED_ROWS} rows")
+        note(f"CBOE put/call: {fetched} new, {stored} of {pcr.NEED_ROWS} rows")
     except Exception as exc:
         note(f"CBOE put/call failed: {exc}")
     note("Gathering CNN fear and greed")
@@ -1272,7 +1254,7 @@ def due(now: pd.Timestamp, last: pd.Timestamp | None, hour: int = DAILY_AT) -> b
 def retry_wait(fails: int) -> int:
     """Seconds until the clock looks again: five minutes, doubling to an hour.
 
-    A failed run repeats every download and up to twenty Alpha Vantage calls.
+    A failed run repeats every download.
     """
     return min(300 * 2 ** min(fails, 10), 3600)
 

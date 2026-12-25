@@ -401,7 +401,7 @@ def tile(band: str, days: int, rate: float, lift: float, current: bool,
 def render(res: pd.DataFrame, chosen: list[str], ev: pd.DataFrame, ev_all: pd.DataFrame,
            fwd: pd.DataFrame, stab: pd.DataFrame, oos: pd.Series, years: int,
            missing: list[str], px: pd.DataFrame, br: pd.DataFrame,
-           alpha_ctx: dict | None = None, stale_feeds: dict | None = None,
+           stale_feeds: dict | None = None,
            flag: int = 85) -> str:
     last = res.iloc[-1]
     mss = float(last["MSS"])
@@ -460,33 +460,6 @@ def render(res: pd.DataFrame, chosen: list[str], ev: pd.DataFrame, ev_all: pd.Da
            f"average of the {len(chosen) - len(missing)} factors that did report.</div>"
            if missing else "")
 
-    alpha = ""
-    if alpha_ctx:
-        pc = alpha_ctx.get("put_call") or {}
-        rows, need = alpha_ctx.get("rows", 0), alpha_ctx.get("need_rows", 300)
-        cc = alpha_ctx.get("cross_check")
-        cells = ""
-        if pc.get("full_chain") is not None:
-            cells += ('<div class="card"><div class="lbl">SPY put/call, full chain</div>'
-                      f'<div class="val">{pc["full_chain"]}</div>'
-                      f'<div class="sub">front expiry {pc["front_expiry"]}</div></div>')
-        gate = "ranked with the rest" if alpha_ctx.get("in_score") else "below the gate, left out"
-        cells += ('<div class="card"><div class="lbl">History gathered</div>'
-                  f'<div class="val">{rows}<small>/ {need}</small></div>'
-                  f'<div class="sub">{gate}</div></div>')
-        if cc:
-            cells += (f'<div class="card"><div class="lbl">{cc["symbol"]} close, two sources</div>'
-                      f'<div class="val" style="font-size:22px">{cc["alpha_vantage"]:.2f} / '
-                      f'{cc["yfinance"]:.2f}</div>'
-                      f'<div class="sub">{"they agree" if cc["agree"] else "THEY DISAGREE"}</div>'
-                      "</div>")
-        alpha = f"""<h2 id="alpha">Options positioning</h2>
-<div class="row">{cells}</div>
-<div class="note">Gathered a day at a time by <code>alpha.py</code> &mdash; the endpoint serves one
-date per request. It stays out of the score until there is enough history to rank it against.
-<em>That gate is the point:</em> a factor earns its way in by being testable, not by sounding
-right.</div>"""
-
     return f"""<title>Market Stress Dashboard</title>
 <style>{CSS}</style>
 <div class="shell">
@@ -500,7 +473,6 @@ right.</div>"""
   <a href="#forward">Walk-forward</a>
   <a href="#returns">Forward returns</a>
   <a href="#stability">Factor stability</a>
-  <a href="#alpha">Options</a>
 </nav>
 <div>
 <header class="top">
@@ -572,7 +544,6 @@ calling a top.</div>
 <div class="note">A candidate chosen every year is describing the market. One chosen in a handful
 was describing a stretch of it, and got dropped again when that stretch ended.</div>
 
-{alpha}
 </main>
 </div>
 </div>

@@ -21,10 +21,8 @@ __pycache__/
 # Gathered data. Cheap to rebuild, and breadth.csv is ~160KB of numbers that
 # would otherwise churn in every diff.
 breadth.csv
-alpha_putcall.csv
 cboe_putcall.csv
 debt.csv
-alpha_context.json
 valuation.csv
 yearly.json
 spx.csv

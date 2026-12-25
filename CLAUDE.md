@@ -19,7 +19,7 @@ python eval.py                   # Brier, AUC, reliability, against a constant a
 ```
 
 Data builders, run occasionally, each writes its own CSV:
-`breadth.py` (~2 min), `valuation.py`, `debt.py`, `pcr.py`, `fear.py`, `alpha.py`.
+`breadth.py` (~2 min), `valuation.py`, `debt.py`, `pcr.py`, `fear.py`.
 
 Tests — every script carries its own, there is no pytest:
 
@@ -48,7 +48,7 @@ every data builder, on 3.11, 3.12 and 3.15.
 | `check.py` | Reads `score.csv` and prints the Hebrew reading. Never recomputes |
 | `website.py` + `web/` | The Hebrew page, rendered from model output without rescoring |
 | `board.py` | The older evidence page (`--full`) |
-| `artifact/` | The shareable page: `template.html` is the hand-made design, `refresh.py` fills every `{{name}}` in it and writes `page.html` (not in git; the swing board on this Mac redraws it nightly), `serve.py` serves it on localhost with a button that reruns the chain |
+| `artifact/` | The shareable page: `template.html` is the hand-made design, `refresh.py` fills every `{{name}}` in it and writes `page.html` (not in git; the swing board on this Mac redraws it nightly and serves it) |
 | `published.csv` | Every reading as it stood when published. Append only, not in git, cannot be rebuilt |
 | `premarket.py` | The open gap, as context. Separate from the score on purpose |
 | `yearly.py` | The chance of a 20% fall within a year at today's P/E rank, as context. Never in the score |
@@ -110,4 +110,4 @@ number from yesterday.
   `debt.csv`, `fear.csv`, `spx.csv`, the put/call files) are gitignored — they
   are rebuilt by running the scripts. The only data files in git are
   `patches.csv`, the hand-entered fills, and `spx_ohlc.csv`.
-- Secrets live in `.env` (`.env.example` lists the keys). `alpha.py` parses it.
+- No source needs a key. `.env` stays gitignored all the same.

@@ -64,7 +64,6 @@
     <div style="display:flex;align-items:center;gap:8px">
       <div class="ink2 pill" style="font-size:13px;background:#ffffff;border:1px solid #e4e0d4;padding:7px 16px">{{date}}</div>
       <div class="pill" style="font-size:13px;font-weight:700;background:#cfe0f7;color:#1c5cab;padding:7px 18px">{{regime}}</div>
-      <button id="refreshNow" hidden class="pill" style="font-family:inherit;font-size:13px;font-weight:600;background:#ffffff;border:1px solid #e4e0d4;color:#6e6a5a;padding:7px 17px;cursor:pointer">עדכן עכשיו</button>
     </div>
   </div>
 
@@ -299,42 +298,5 @@
   </div>
 
 </div>
-
-<script>
-// The refresh button only exists when serve.py is behind the page. Published
-// to claude.ai there is no process to post to, so it stays hidden rather than
-// offering something it cannot do.
-(function () {
-  var btn = document.getElementById('refreshNow');
-  var local = location.protocol === 'http:' &&
-    (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
-  if (!btn || !local) return;
-  btn.hidden = false;
-  btn.addEventListener('click', function () {
-    var started = Date.now();
-    btn.disabled = true;
-    btn.style.cursor = 'progress';
-    btn.textContent = 'מרענן…';
-    var tick = setInterval(function () {
-      var s = Math.round((Date.now() - started) / 1000);
-      btn.textContent = 'מרענן… ' + s + ' שנ׳';
-    }, 1000);
-    var stop = function (text) {
-      clearInterval(tick);
-      btn.textContent = text;
-      btn.disabled = false;
-      btn.style.cursor = 'pointer';
-    };
-    fetch('/refresh', { method: 'POST' })
-      .then(function (r) { return r.json(); })
-      .then(function (res) {
-        // The page is rewritten on disk, so the new numbers arrive by reload.
-        if (res.ok) { clearInterval(tick); location.reload(); return; }
-        stop('נכשל · ' + (res.error || 'ראו את חלון serve.py'));
-      })
-      .catch(function (e) { stop('נכשל · ' + e.message); });
-  });
-})();
-</script>
 
 </body></html>

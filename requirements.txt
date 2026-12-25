@@ -15,11 +15,8 @@ lxml>=5.2
 # Python this runs on (3.11, 3.12 and 3.15, checked 2026-11-28).
 python-calamine>=0.2
 
-# alpha.py talks to Alpha Vantage over plain HTTP - requests again, no SDK.
-
 # Deliberately absent:
 #   any plotting library   the charts are hand-written SVG. matplotlib would
 #                          add 30MB to render six line charts that need to be
 #                          themed and hoverable in the browser anyway.
-#   python-dotenv          alpha.api_key() parses one line of .env.
 #   pytest                 each script carries its own --selftest.
