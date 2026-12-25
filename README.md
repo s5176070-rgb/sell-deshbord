@@ -66,8 +66,6 @@ launchctl kickstart -k gui/$(id -u)/com.yoni.market-stress     # הפעלה מח
 launchctl bootout gui/$(id -u)/com.yoni.market-stress          # עצירה עד הכניסה הבאה
 ```
 
-`serve.bat` הוא המקבילה ל-Windows, מהמחשב הקודם.
-
 ## מה נכתב לדיסק
 
 | קובץ | תוכן |

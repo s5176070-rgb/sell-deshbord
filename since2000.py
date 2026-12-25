@@ -49,34 +49,6 @@ def factors(px: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(c)
 
 
-def analogs() -> dict:
-    """Today against every similar-looking day since 2000, as plain numbers.
-
-    Called by the dashboard build as well as the command line, so the daily
-    page always carries the long-history comparison. One extra download of six
-    tickers; a failure here is the caller's to swallow - the dashboard must
-    not die because 1999 was unreachable this morning.
-    """
-    raw = yf.download(TICKERS, start=START, auto_adjust=True, progress=False)["Close"]
-    px = raw.dropna(how="any")
-    ranked = factors(px).apply(pct_rank, lookback=252).dropna()
-    comp = ranked.mean(axis=1).loc["2000-01-01":]
-    hit = fwd_drawdown(px["^GSPC"].reindex(comp.index)) <= EVENT_DEPTH
-    # The last 20 sessions have no complete forward window - leave them out of rates.
-    scored, h = comp.iloc[:-20], hit.iloc[:-20]
-    today = comp.iloc[-1]
-    near = (scored - today).abs() <= NEAR
-    return {
-        "asof": comp.index[-1],
-        "composite": float(today),
-        "days": int(near.sum()),
-        "spells": int((near & ~near.shift(fill_value=False)).sum()),
-        "near_rate": float(h[near].mean()),
-        "base": float(h.mean()),
-        "lift": float(h[near].mean() / h.mean()) if h.mean() else 1.0,
-    }
-
-
 def main() -> int:
     raw = yf.download(TICKERS, start=START, auto_adjust=True, progress=False)["Close"]
     px = raw.dropna(how="any")

@@ -1,5 +1,5 @@
 #!/bin/bash
-# The Mac's serve.bat. launchd runs it at login (see install.sh) and restarts it
+# launchd runs it at login (see install.sh) and restarts it
 # when it falls over; the server does the daily re-analysis itself, so there is
 # no second scheduled job. By hand: mac/serve.sh, then http://127.0.0.1:8765
 set -u

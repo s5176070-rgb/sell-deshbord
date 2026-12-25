@@ -1331,7 +1331,7 @@ def serve(a, port: int) -> int:
     # the same files. Four of them were running here before this check existed.
     if answers(port):
         print(f"something is already serving {url} - nothing to do", file=sys.stderr)
-        return 3  # serve.bat reads 3 as "stop", anything else as "restart me"
+        return 3  # mac/serve.sh reads 3 as "stop", anything else as "restart me"
 
     job = {"running": False, "step": "", "log": [], "error": None, "done": 0}
     # `built` is None until there is a real reading. A start without a network

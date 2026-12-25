@@ -1,5 +1,5 @@
 #!/bin/bash
-# One-time Mac setup: the venv, then serve.bat's Startup shortcut as a launchd
+# One-time Mac setup: the venv, then a launchd
 # agent that keeps the server on 127.0.0.1:8765. Safe to run again: it rewrites
 # and reloads the agent.
 set -eu
