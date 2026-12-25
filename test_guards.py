@@ -289,6 +289,49 @@ class ServiceTests(Scratch):
     def test_failed_runs_back_off_to_an_hour(self) -> None:
         self.assertEqual([stress.retry_wait(n) for n in (0, 1, 2, 3, 4, 40)], [300, 600, 1200, 2400, 3600, 3600])
 
+    def nightly_runs(self, late_for: int) -> tuple[int, list[int]]:
+        """Runs and waits of one night whose first `late_for` readings lack breadth."""
+        self.swap(stress, "STAMP", self.tmp / "stamp")
+        self.swap(stress, "META", self.tmp / "meta.json")
+        self.swap(stress, "market_now", lambda: pd.Timestamp("2026-12-23 17:05", tz=NY))
+        self.swap(stress, "build", lambda a, live=True: "page")
+        runs, waits, done = [], [], threading.Event()
+
+        def reanalyse(a, state, note) -> None:
+            runs.append(1)
+            late = [{"input": "breadth"}] if len(runs) <= late_for else [{"input": "debt"}]
+            stress.META.write_text(json.dumps({"late_inputs": late}), encoding="utf-8")
+
+        def sleep(seconds: int) -> None:
+            waits.append(seconds)
+            if len(waits) == 9:
+                done.set()
+                raise SystemExit   # ends the clock's thread, quietly
+
+        class TestServer(http.server.ThreadingHTTPServer):
+            def serve_forever(self, poll_interval: float = 0.05) -> None:
+                done.wait(5)
+
+        self.swap(stress, "reanalyse", reanalyse)
+        self.swap(stress, "time", SimpleNamespace(sleep=sleep))
+        self.swap(http.server, "ThreadingHTTPServer", TestServer)
+        quiet(stress.serve, SimpleNamespace(preview=False, no_open=True), 0)
+        self.assertTrue(done.is_set(), "the clock stopped")
+        return len(runs), waits
+
+    def test_late_breadth_is_asked_for_again_the_same_night(self) -> None:
+        runs, waits = self.nightly_runs(late_for=2)
+        self.assertEqual(runs, 3, "the night's run and two more, then breadth arrived")
+        self.assertEqual(waits[:4], [600, 1200, 300, 300])
+
+    def test_breadth_that_never_comes_is_given_up_on(self) -> None:
+        runs, waits = self.nightly_runs(late_for=99)
+        self.assertEqual(runs, 1 + stress.LATE_RUNS)
+        self.assertEqual(waits[:7], [600, 1200, 2400, 3600, 3600, 300, 300])
+
+    def test_a_night_with_breadth_runs_once(self) -> None:
+        self.assertEqual(self.nightly_runs(late_for=0)[0], 1)
+
     def test_a_restart_right_after_a_page_view_comes_back(self) -> None:
         servers: list = []
         ready = threading.Event()

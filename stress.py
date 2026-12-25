@@ -110,6 +110,11 @@ RECENT = 30
 # the same run as the prices, so one session behind is already late.
 INPUTS = {"breadth": ("breadth_", 0), "put_call": ("puts_", 1),
           "debt": ("debt_", 1), "valuation": ("pe_", 25)}
+# Runs added to a night whose reading went out on yesterday's breadth: after 10,
+# 20, 40, 60 and 60 minutes. Yahoo served the members a day short for 2026-12-23
+# and the reading stood on the old count until the next evening. Capped, because
+# a day `breadth.usable` rejects may never come.
+LATE_RUNS = 5
 INPUT_NAMES = {"breadth": "רוחב השוק", "put_call": "יחס put/call",
                "debt": "החוב הפדרלי", "valuation": "מכפיל הרווח"}
 LOCAL_HOSTS = Path(__file__).with_name("allowed_hosts.txt")
@@ -1241,6 +1246,18 @@ def retry_wait(fails: int) -> int:
     return min(300 * 2 ** min(fails, 10), 3600)
 
 
+def breadth_late() -> bool:
+    """Did the saved reading go out on breadth older than its own session?
+
+    Only breadth is worth the same night: CBOE and Treasury post a day later.
+    """
+    try:
+        late = json.loads(META.read_text(encoding="utf-8"))["late_inputs"]
+    except (OSError, ValueError, KeyError):
+        return False
+    return any(entry["input"] == "breadth" for entry in late)
+
+
 def last_run() -> pd.Timestamp | None:
     """When the daily job last finished, in exchange time.
 
@@ -1335,18 +1352,22 @@ def serve(a, port: int) -> int:
         day's 25 API calls between two runs that each think they have all of them.
         """
         fails = 1 if job["error"] else 0
+        again = 0   # runs already added tonight for late breadth
         if fails:
             time.sleep(300)
         while True:
             try:
                 owed = state["built"] is None or due(market_now(), last_run())
-                if owed and job_lock.acquire(blocking=False):
+                late = not owed and again < LATE_RUNS and breadth_late()
+                if (owed or late) and job_lock.acquire(blocking=False):
+                    again = again + 1 if late else 0
                     job.update(running=True, step="Daily re-analysis", log=[], error=None)
                     run_job()
                     fails = fails + 1 if job["error"] else 0
             except Exception as exc:
                 print(f"clock: {exc}", file=sys.stderr, flush=True)
-            time.sleep(retry_wait(fails))
+            waits = again + 1 if again < LATE_RUNS and breadth_late() else 0
+            time.sleep(retry_wait(max(fails, waits)))
 
     # Names are listed explicitly: comparing against the Host header would let in
     # a site that rebinds its DNS to this address.
