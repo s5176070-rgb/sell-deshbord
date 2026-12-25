@@ -353,6 +353,16 @@ class ReadingTests(unittest.TestCase):
         self.assertIsNone(evening["historical"])
         self.assertEqual(morning["historical"]["days"], 792)
 
+    def test_a_holiday_has_no_session_and_no_opening_gap(self) -> None:
+        # Memorial Day 2025: Yahoo had futures quotes from 04:00 on and nothing for SPY.
+        friday = pd.Timestamp("2025-05-23 19:55", tz=NY)
+        for hour in (8, 10, 18):
+            quotes = {"ES=F": -.011, "ES=F_at": pd.Timestamp(f"2025-05-26 {hour}:30", tz=NY),
+                      "SPY": .001, "SPY_at": friday}
+            with patch.object(premarket, "live", lambda: quotes):
+                got = premarket.snapshot()
+            self.assertEqual((got["session"], got["gap"], got["historical"]), ("סגור", False, None), hour)
+
     def test_eval_does_not_take_an_unfinished_session_for_a_close(self) -> None:
         idx = pd.bdate_range("2026-01-01", "2026-12-23")
         px = pd.DataFrame({"^GSPC": 100.0, "^VIX": 20.0}, index=idx)
@@ -441,6 +451,26 @@ class SharedPageTests(unittest.TestCase):
         drawn = refresh.six_charts(flat, same, [])
         for name in ("spx", "rsp", "vix", "xlp", "xly", "breadth"):
             self.assertEqual(drawn[f"{name}_line"], drawn[f"{name}_mean"], name)
+
+    def test_the_strip_does_not_date_an_open_it_cannot_know(self) -> None:
+        # On the night of 2026-12-24 it announced an open on Christmas Day.
+        head = lambda at: refresh.opening(self.raw, self.quote, pd.Timestamp(at, tz="Asia/Jerusalem"))["open_head"]
+        self.assertEqual(head("2026-12-24 00:02"), "פתיחת המסחר · טרם נפתח")
+        self.assertEqual(head("2026-12-26 12:00"), "פתיחת המסחר · סוף שבוע")
+        self.assertEqual(head("2026-12-23 23:55"), "פתיחת המסחר · 23.12, המסחר ננעל")
+
+    def test_on_a_holiday_the_strip_compares_no_futures(self) -> None:
+        quote = {"ES=F": -.011, "ES=F_at": pd.Timestamp("2025-05-26 08:30", tz=NY),
+                 "SPY": .001, "SPY_at": pd.Timestamp("2025-05-23 19:55", tz=NY)}
+        now = pd.Timestamp("2025-05-26 15:35", tz="Asia/Jerusalem")
+        self.assertEqual(refresh.opening(self.raw, quote, now)["futures"], "חוזי S&P · אין עדיין קריאה")
+
+    def test_the_market_is_open_only_on_a_day_it_trades(self) -> None:
+        is_open = lambda spy, now: refresh.is_open({"SPY_at": pd.Timestamp(spy, tz=NY)},
+                                                   pd.Timestamp(now, tz="Asia/Jerusalem"))
+        self.assertFalse(is_open("2025-05-23 19:55", "2025-05-26 17:00"), "Memorial Day")
+        self.assertTrue(is_open("2025-05-27 09:55", "2025-05-27 17:00"))
+        self.assertFalse(is_open("2025-05-27 16:20", "2025-05-27 23:25"), "after the close")
 
     def test_the_board_can_still_read_the_date(self) -> None:
         # The swing board on this Mac finds the page's reading with this pattern.

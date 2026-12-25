@@ -32,7 +32,7 @@ import json
 import math
 import re
 import sys
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -141,13 +141,15 @@ def six_charts(px, breadth, factors):
 
 
 def is_open(quote, now):
-    """The clock knows the hours and not the holidays; on one, SPY prints nothing."""
-    printed = pd.Timestamp(quote["SPY_at"]).tz_convert("America/New_York").date()
-    return pm.market_session(now) == "מסחר רגיל" and printed == now.tz_convert("America/New_York").date()
+    return pm.market_session(now, quote["SPY_at"]) == "מסחר רגיל"
 
 
 def opening(raw, quote, now):
-    """The strip about the next open: futures only when they are before one."""
+    """The strip about the next open: futures only when they are before one.
+
+    It puts no date on that open, because nothing here knows the holidays: on
+    the night of 2026-12-24 it announced one on Christmas Day.
+    """
     spx = raw["^GSPC"].dropna()
     move, last = pct((spx.iloc[-1] / spx.iloc[-2] - 1) * 100), spx.index[-1].date()
     if is_open(quote, now):
@@ -155,14 +157,14 @@ def opening(raw, quote, now):
     else:
         second = f"סגירה אחרונה {move} · {last:%d.%m}"
         if now.weekday() >= 5:
-            head = f"{now.date() + timedelta(days=7 - now.weekday()):%d.%m}, סוף שבוע"
+            head = "סוף שבוע"
         elif last == now.date():
             head = f"{last:%d.%m}, המסחר ננעל"
         else:
-            head = f"{now:%d.%m}, טרם נפתח"
+            head = "טרם נפתח"
     fut = float(quote["ES=F"]) * 100
     at = pd.Timestamp(quote["ES=F_at"]).tz_convert("Asia/Jerusalem")
-    if pm.is_gap(at):
+    if pm.is_gap(at, quote["SPY_at"]):
         label, _ = pm.bucket_of(fut)
         name, _, span = label.partition(", ")
         row = pm.table(offline=True).set_index("מה קרה לפני הפתיחה").loc[label]

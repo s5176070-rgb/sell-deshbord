@@ -115,10 +115,15 @@ def live() -> dict[str, float | pd.Timestamp]:
     return out
 
 
-def market_session(at: pd.Timestamp) -> str:
-    """US equity session at a timezone-aware quote timestamp."""
+def market_session(at: pd.Timestamp, spy_at: pd.Timestamp) -> str:
+    """US equity session at a timezone-aware time, given SPY's last print.
+
+    The clock knows the hours and not the holidays, so a day SPY has not printed
+    on has no session. Measured on the 23 weekday closures from August 2024 to
+    November 2026: SPY printed on none, and Yahoo had futures quotes on 4.
+    """
     ny = at.tz_convert("America/New_York")
-    if ny.weekday() >= 5:
+    if spy_at.tz_convert("America/New_York").date() != ny.date():
         return "סגור"
     minutes = ny.hour * 60 + ny.minute
     if 4 * 60 <= minutes < 9 * 60 + 30:
@@ -130,7 +135,7 @@ def market_session(at: pd.Timestamp) -> str:
     return "סגור"
 
 
-def is_gap(at: pd.Timestamp) -> bool:
+def is_gap(at: pd.Timestamp, spy_at: pd.Timestamp) -> bool:
     """Was this quote made before the open it would be a gap for?
 
     Outside those hours Yahoo's previous close is one session older, so the
@@ -138,7 +143,7 @@ def is_gap(at: pd.Timestamp) -> bool:
     run is an hour after the close, and set that move beside the record of open
     gaps every evening until 2026-12-24.
     """
-    return market_session(at) == "פרימרקט"
+    return market_session(at, spy_at) == "פרימרקט"
 
 
 def snapshot() -> dict:
@@ -149,7 +154,7 @@ def snapshot() -> dict:
     newest = max(es_at, spy_at)
     age = max(0, int((pd.Timestamp.now(tz="UTC") - newest.tz_convert("UTC")).total_seconds() // 60))
     es_pct = float(quotes["ES=F"]) * 100
-    gap = is_gap(es_at)
+    gap = is_gap(es_at, spy_at)
     historical = None
     label, _ = bucket_of(es_pct)
     history = table(offline=True) if gap else pd.DataFrame({"מה קרה לפני הפתיחה": []})
@@ -163,7 +168,7 @@ def snapshot() -> dict:
             "drawdown_20d_pct": float(row["נפילה של 5% ב-20 יום"]),
         }
     return {
-        "session": market_session(newest),
+        "session": market_session(newest, spy_at),
         "status": status(es_pct) if gap else None,
         "gap": gap,
         "is_stale": age > 30,
@@ -198,16 +203,15 @@ def report(offline: bool) -> None:
     t = table(offline)
     if not offline:
         now = live()
-        es = now["ES=F"] * 100
+        es, at = now["ES=F"] * 100, (now["ES=F_at"], now["SPY_at"])
         stamp = now["ES=F_at"].tz_convert("Asia/Jerusalem").strftime("%d.%m %H:%M")
         print("— פרימרקט —")
-        print(status(es) if is_gap(now["ES=F_at"]) else
-              f"אין עדיין פער פתיחה: הציטוט הוא מ{market_session(now['ES=F_at'])}")
+        print(status(es) if is_gap(*at) else f"אין עדיין פער פתיחה. מצב המסחר בזמן הציטוט: {market_session(*at)}")
         print(f"חוזי S&P: {es:+.2f}%   SPY: {now['SPY'] * 100:+.2f}%"
               f"   ({stamp} שעון ישראל)")
         label, _ = bucket_of(es)
         row = t[t["מה קרה לפני הפתיחה"] == label]
-        if is_gap(now["ES=F_at"]) and not row.empty:
+        if is_gap(*at) and not row.empty:
             r = row.iloc[0]
             print(f"היסטורית, פתיחות מהסוג הזה ({label}, {r['ימים']} ימים):")
             print(f"  ירדו 2% ומעלה באותו יום: {r['ירד 2%+ באותו יום']}%")
@@ -234,11 +238,13 @@ def selftest() -> None:
     assert status(-1.0).startswith("התראה:"), status(-1.0)
     assert status(-0.3).startswith("רגיל"), status(-0.3)
     monday = pd.Timestamp("2026-09-14 08:00", tz="America/New_York")
-    assert market_session(monday) == "פרימרקט"
-    assert market_session(monday.replace(hour=10)) == "מסחר רגיל"
-    assert market_session(monday.replace(hour=17)) == "אפטר־מרקט"
-    assert market_session(pd.Timestamp("2026-09-13 10:00", tz="America/New_York")) == "סגור"
-    assert is_gap(monday) and not is_gap(monday.replace(hour=16, minute=50)), "after the close is no gap"
+    friday = pd.Timestamp("2026-09-11 19:55", tz="America/New_York")
+    assert market_session(monday, monday) == "פרימרקט"
+    assert market_session(monday.replace(hour=10), monday) == "מסחר רגיל"
+    assert market_session(monday.replace(hour=17), monday) == "אפטר־מרקט"
+    assert market_session(pd.Timestamp("2026-09-13 10:00", tz="America/New_York"), friday) == "סגור"
+    assert is_gap(monday, monday) and not is_gap(monday, friday), "no SPY print, no open to come"
+    assert not is_gap(monday.replace(hour=16, minute=50), monday), "after the close is no gap"
     print("selftest ok")
 
 
