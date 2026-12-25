@@ -5,6 +5,8 @@
 
 # This machine's names on the private network. The repository is public.
 allowed_hosts.txt
+# Where this machine keeps the copy of published.csv.
+backup_dir.txt
 
 # Generated. Every one of these is rebuilt by running the scripts.
 dashboard*.html

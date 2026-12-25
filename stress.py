@@ -118,6 +118,8 @@ LATE_RUNS = 5
 INPUT_NAMES = {"breadth": "רוחב השוק", "put_call": "יחס put/call",
                "debt": "החוב הפדרלי", "valuation": "מכפיל הרווח"}
 LOCAL_HOSTS = Path(__file__).with_name("allowed_hosts.txt")
+# One line: the folder outside this machine that keeps a copy of the ledger.
+BACKUP_DIR = Path(__file__).with_name("backup_dir.txt")
 
 
 def allowed_hosts() -> list[str]:
@@ -770,6 +772,28 @@ def record(reading: dict) -> bool:
     return True
 
 
+def backup() -> str | None:
+    """Copy the ledger to the folder named in backup_dir.txt; None without one.
+
+    The ledger only grows, so the copy must be its beginning. One that is not
+    means either file was damaged, and the copy is then the thing to keep. The
+    folder is never created: a missing one is a cloud drive that is signed out.
+    """
+    try:
+        folder = Path(BACKUP_DIR.read_text(encoding="utf-8").strip())
+    except FileNotFoundError:
+        return None
+    ledger, copy = LEDGER.read_bytes(), folder / LEDGER.name
+    if copy.exists():
+        kept = copy.read_bytes()
+        if not ledger.startswith(kept):
+            raise RuntimeError(f"{copy} is not the beginning of {LEDGER.name}; the copy is unchanged")
+        if kept == ledger:
+            return "Ledger copy is already current"
+    write_atomic(copy, ledger.decode("utf-8"))
+    return f"Ledger copied, {len(ledger.splitlines()) - 1} readings"
+
+
 def describe(export: pd.DataFrame, curve: pd.DataFrame, ev: pd.DataFrame,
              res: pd.DataFrame) -> dict:
     """What the numbers in score.csv mean, for whoever prints them elsewhere.
@@ -1314,7 +1338,7 @@ def serve(a, port: int) -> int:
     # `built` is None until there is a real reading. A start without a network
     # serves the saved prices and lets the clock try again; it used to exit, and
     # launchd restarted it every thirty seconds into the same failure.
-    state = {"page": None, "built": None}
+    state = {"page": None, "built": None, "backup": None}
     if not getattr(a, "preview", False):
         try:
             state.update(page=build(a, live=True), built=pd.Timestamp.now())
@@ -1330,6 +1354,18 @@ def serve(a, port: int) -> int:
         job["log"].append(message)
         print(f"[{pd.Timestamp.now():%H:%M:%S}] {message}", flush=True)
 
+    def save_copy() -> None:
+        try:
+            said, state["backup"] = backup(), None
+        except Exception as exc:
+            said = state["backup"] = f"Ledger copy failed: {exc}"
+        if said:
+            print(f"[{pd.Timestamp.now():%H:%M:%S}] {said}", flush=True)
+
+    def copy_ledger() -> None:
+        # On its own thread: a cloud folder can hang, and the clock must not.
+        threading.Thread(target=save_copy, daemon=True).start()
+
     def run_job() -> None:
         try:
             reanalyse(a, state, note)
@@ -1343,6 +1379,7 @@ def serve(a, port: int) -> int:
             job["step"] = ""
             job["done"] += 1
             job_lock.release()
+            copy_ledger()
 
     def clock() -> None:
         """One daily re-analysis, run by the server itself.
@@ -1391,6 +1428,7 @@ def serve(a, port: int) -> int:
                     "running": job["running"], "step": job["step"],
                     "log": job["log"][-6:], "error": job["error"], "done": job["done"],
                     "built": str(state["built"]),   # an open tab compares it and reloads
+                    "backup": state["backup"],
                 }).encode("utf-8"), "application/json")
                 return
             self._send(200, state["page"].encode("utf-8"))
@@ -1454,6 +1492,7 @@ def serve(a, port: int) -> int:
         return 3 if answers(port) else 1   # nobody there: a failure, so be restarted
 
     if not getattr(a, "preview", False):
+        copy_ledger()
         threading.Thread(target=clock, daemon=True).start()
     schedule = ("updates on demand" if getattr(a, "preview", False) else
                 f"daily re-analysis at {DAILY_AT:02d}:00 New York")

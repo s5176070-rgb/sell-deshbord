@@ -52,6 +52,8 @@ class Scratch(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.tmp = Path(folder.name)
+        # A test that starts the server must never reach the real copy.
+        self.swap(stress, "BACKUP_DIR", self.tmp / "backup_dir.txt")
 
     def swap(self, owner, name, value) -> None:
         patcher = patch.object(owner, name, value)
@@ -288,6 +290,37 @@ class ServiceTests(Scratch):
 
     def test_failed_runs_back_off_to_an_hour(self) -> None:
         self.assertEqual([stress.retry_wait(n) for n in (0, 1, 2, 3, 4, 40)], [300, 600, 1200, 2400, 3600, 3600])
+
+    def test_the_ledger_copy_only_ever_grows(self) -> None:
+        cloud = self.tmp / "cloud"
+        self.swap(stress, "LEDGER", self.tmp / "published.csv")
+        self.assertIsNone(stress.backup(), "no folder named, nothing to do")
+        stress.BACKUP_DIR.write_text(f"{cloud}\n", encoding="utf-8")
+        stress.LEDGER.write_bytes(b"date,mss\r\n2026-12-23,57.7\r\n")
+        with self.assertRaises(OSError):
+            stress.backup()   # signed out: said, not papered over with a new folder
+        self.assertFalse(cloud.exists())
+        cloud.mkdir()
+        for more in (b"", b"2026-12-24,51.1\r\n"):
+            stress.LEDGER.write_bytes(stress.LEDGER.read_bytes() + more)
+            stress.backup()
+            self.assertEqual((cloud / "published.csv").read_bytes(), stress.LEDGER.read_bytes())
+        good = stress.LEDGER.read_bytes()
+        for damaged in (b"", good[:20], good.replace(b"57.7", b"99.9") + b"2026-12-28,50\r\n"):
+            stress.LEDGER.write_bytes(damaged)
+            with self.assertRaises(RuntimeError):
+                stress.backup()
+            self.assertEqual((cloud / "published.csv").read_bytes(), good)
+
+    def test_the_ledger_is_copied_at_start_and_after_every_run(self) -> None:
+        copies: list = []
+        self.swap(stress, "backup", lambda: copies.append(1))
+        runs, _ = self.nightly_runs(late_for=1)
+        for _ in range(100):
+            if len(copies) == runs + 1:
+                break
+            time.sleep(.01)
+        self.assertEqual(len(copies), runs + 1)
 
     def nightly_runs(self, late_for: int) -> tuple[int, list[int]]:
         """Runs and waits of one night whose first `late_for` readings lack breadth."""
